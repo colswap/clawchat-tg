@@ -42,8 +42,7 @@ public class BuildVars {
 
     // works only on official app ids, disable on your forks
     public static boolean SUPPORTS_PASSKEYS = true;
-
-    public static boolean USE_LEGACY_SYSTEM_INSETS = false;
+    public static boolean SUPPORTS_FPNV = true;
 
     static {
         if (ApplicationLoader.applicationContext != null) {
