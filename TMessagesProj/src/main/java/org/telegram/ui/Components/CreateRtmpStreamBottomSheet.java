@@ -30,11 +30,11 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_phone;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextDetailCell;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
@@ -44,7 +44,7 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
 
     private static final int CONTAINER_HEIGHT_DP = 72;
 
-    public static void show(TLRPC.Peer peer, BaseFragment fragment, long dialogId, boolean hasFewPeers, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
+    public static void show(TLGen_Peer peer, BaseFragment fragment, long dialogId, boolean hasFewPeers, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
         CreateRtmpStreamBottomSheet alert = new CreateRtmpStreamBottomSheet(fragment, peer, dialogId, hasFewPeers, joinCallDelegate);
         if (fragment != null && fragment.getParentActivity() != null) {
             fragment.showDialog(alert);
@@ -55,7 +55,7 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
 
     private final boolean story;
     private final JoinCallAlert.JoinCallAlertDelegate joinCallDelegate;
-    private TLRPC.InputPeer selectAfterDismiss;
+    private TLGen_InputPeer selectAfterDismiss;
     private final boolean hasFewPeers;
     private String rtmpUrl;
     private String rtmpKey;
@@ -68,8 +68,8 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
     public CreateRtmpStreamBottomSheet(
         Context context,
         int currentAccount,
-        TL_phone.getGroupCallStreamRtmpUrl request,
-        TL_phone.groupCallStreamRtmpUrl config,
+        TLMethod_phone_getGroupCallStreamRtmpUrl request,
+        TLGen_phone_GroupCallStreamRtmpUrl config,
         Utilities.Callback<Browser.Progress> start,
         Theme.ResourcesProvider resourcesProvider
     ) {
@@ -111,8 +111,8 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
                             request.revoke = true;
                             ConnectionsManager.getInstance(currentAccount).sendRequest(request, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                                 revokeBtn.setLoading(false);
-                                if (res instanceof TL_phone.groupCallStreamRtmpUrl) {
-                                    TL_phone.groupCallStreamRtmpUrl rtmpUrl = (TL_phone.groupCallStreamRtmpUrl) res;
+                                if (res instanceof TLGen_phone_GroupCallStreamRtmpUrl) {
+                                    TLGen_phone_GroupCallStreamRtmpUrl rtmpUrl = (TLGen_phone_GroupCallStreamRtmpUrl) res;
                                     this.rtmpUrl = rtmpUrl.url;
                                     this.rtmpKey = rtmpUrl.key;
                                     this.rtmpKeySpoiled = new SpannableStringBuilder(rtmpKey);
@@ -153,7 +153,7 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
         adapter.update(false);
     }
 
-    public CreateRtmpStreamBottomSheet(BaseFragment fragment, TLRPC.Peer selectedPeer, long dialogId, boolean hasFewPeers, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
+    public CreateRtmpStreamBottomSheet(BaseFragment fragment, TLGen_Peer selectedPeer, long dialogId, boolean hasFewPeers, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
         super(fragment, false, false);
         this.story = false;
         this.topPadding = 0.26f;
@@ -170,8 +170,8 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
         startBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         startBtn.setTypeface(AndroidUtilities.bold());
         startBtn.setText(getString(R.string.VoipChannelStartStreaming));
-        startBtn.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText, resourcesProvider));
-        startBtn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(8), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)));
+        ThemeBind.textColor(startBtn, Theme.key_featuredStickers_buttonText, resourcesProvider);
+        ThemeBind.selectorBackground(startBtn, Theme.createSimpleSelectorRoundRectDrawable(dp(8), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.alpha(Theme.key_windowBackgroundWhite, 120), resourcesProvider);
         containerView.addView(startBtn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, (hasRevoke ? 52 : 0) + 12));
         startBtn.setOnClickListener(view -> {
             selectAfterDismiss = MessagesController.getInstance(currentAccount).getInputPeer(MessageObject.getPeerId(selectedPeer));
@@ -191,14 +191,14 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
                         if (revokeBtn.isLoading()) return;
                         revokeBtn.setLoading(true);
 
-                        final TL_phone.getGroupCallStreamRtmpUrl req = new TL_phone.getGroupCallStreamRtmpUrl();
+                        final TLMethod_phone_getGroupCallStreamRtmpUrl req = new TLMethod_phone_getGroupCallStreamRtmpUrl();
                         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
                         req.revoke = true;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             revokeBtn.setLoading(false);
                             if (response != null) {
-                                if (response instanceof TL_phone.groupCallStreamRtmpUrl) {
-                                    TL_phone.groupCallStreamRtmpUrl rtmpUrl = (TL_phone.groupCallStreamRtmpUrl) response;
+                                if (response instanceof TLGen_phone_GroupCallStreamRtmpUrl) {
+                                    TLGen_phone_GroupCallStreamRtmpUrl rtmpUrl = (TLGen_phone_GroupCallStreamRtmpUrl) response;
                                     this.rtmpUrl = rtmpUrl.url;
                                     this.rtmpKey = rtmpUrl.key;
                                     this.rtmpKeySpoiled = new SpannableStringBuilder(rtmpKey);
@@ -226,13 +226,13 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
         fixNavigationBar();
         updateTitle();
 
-        final TL_phone.getGroupCallStreamRtmpUrl req = new TL_phone.getGroupCallStreamRtmpUrl();
+        final TLMethod_phone_getGroupCallStreamRtmpUrl req = new TLMethod_phone_getGroupCallStreamRtmpUrl();
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
         req.revoke = false;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (response != null) {
-                if (response instanceof TL_phone.groupCallStreamRtmpUrl) {
-                    TL_phone.groupCallStreamRtmpUrl rtmpUrl = (TL_phone.groupCallStreamRtmpUrl) response;
+                if (response instanceof TLGen_phone_GroupCallStreamRtmpUrl) {
+                    TLGen_phone_GroupCallStreamRtmpUrl rtmpUrl = (TLGen_phone_GroupCallStreamRtmpUrl) response;
                     this.rtmpUrl = rtmpUrl.url;
                     this.rtmpKey = rtmpUrl.key;
 
@@ -297,13 +297,13 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
             title.setTypeface(AndroidUtilities.bold());
             title.setText(LocaleController.formatString(R.string.Streaming));
             title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-            title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            ThemeBind.textColor(title, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 14, 0, 7));
 
             TextView description = new TextView(context);
             description.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             description.setGravity(Gravity.CENTER_HORIZONTAL);
-            description.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+            ThemeBind.textColor(description, Theme.key_dialogTextBlack, resourcesProvider);
             description.setText(LocaleController.formatString(R.string.VoipStreamStart));
             description.setLineSpacing(description.getLineSpacingExtra(), description.getLineSpacingMultiplier() * 1.1f);
             addView(description, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 28, 0, 28, 17));
@@ -315,9 +315,9 @@ public class CreateRtmpStreamBottomSheet extends BottomSheetWithRecyclerListView
         @Override
         public TextDetailCell createView(Context context, RecyclerListView listView, int currentAccount, int classGuid, Theme.ResourcesProvider resourcesProvider) {
             TextDetailCell view = new TextDetailCell(context, resourcesProvider, true, false);
-            view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite, resourcesProvider);
             Drawable drawable = ContextCompat.getDrawable(context, R.drawable.msg_copy).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(view, drawable, Theme.key_windowBackgroundWhiteBlueHeader, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             view.setImage(drawable);
             view.setImageClickListener(v -> copyRtmpValue(context, view.textView.getText().toString()));
             return view;

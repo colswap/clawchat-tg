@@ -6,6 +6,7 @@ import static org.telegram.messenger.LocaleController.getString;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.content.Context;
+import android.graphics.PorterDuff;
 import android.content.DialogInterface;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -40,12 +41,14 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.DialogCell;
 
 import java.util.ArrayList;
@@ -85,7 +88,7 @@ public class LinkActionView extends LinearLayout {
         setOrientation(VERTICAL);
         frameLayout = new FrameLayout(context);
         linkView = new TextView(context);
-        linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(13), AndroidUtilities.dp(40), AndroidUtilities.dp(13));
+        linkView.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(13), AndroidUtilities.dp(52), AndroidUtilities.dp(13));
         linkView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         linkView.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         linkView.setSingleLine(true);
@@ -96,7 +99,9 @@ public class LinkActionView extends LinearLayout {
         optionsView.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_ab_other));
         optionsView.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
         optionsView.setScaleType(ImageView.ScaleType.CENTER);
-        frameLayout.addView(optionsView, LayoutHelper.createFrame(40, 48, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
+        optionsView.setPadding(AndroidUtilities.dp(16), 0, 0, 0);
+        // the whole height of the link's field and past the icon, an easy target
+        frameLayout.addView(optionsView, LayoutHelper.createFrame(56, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
         addView(frameLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, containerPadding, 0, containerPadding, 0));
 
         LinearLayout linearLayout = new LinearLayout(context);
@@ -186,7 +191,7 @@ public class LinkActionView extends LinearLayout {
                 }
                 fragment.showDialog(new ShareAlert(getContext(), null, link, false, link, false, fragment.getResourceProvider()) {
                     @Override
-                    protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
+                    protected void onSend(LongSparseArray<TLGen_Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
                         if (!showToast) return;
                         final String str;
                         if (dids != null && dids.size() == 1) {
@@ -222,6 +227,16 @@ public class LinkActionView extends LinearLayout {
 
         optionsView.setOnClickListener(view -> {
             if (actionBarPopupWindow != null) {
+                return;
+            }
+            if (bottomSheet == null && fragment != null && fragment.getSimpleActionBar() != null) {
+                // a screen with the simple header: the menu grows out of ⋮ on its glass
+                final ItemOptions options = ItemOptions.makeOptions(fragment, optionsView)
+                    .addIf(!this.permanent && canEdit, R.drawable.msg_edit, LocaleController.getString(R.string.Edit), () -> delegate.editLink())
+                    .add(R.drawable.msg_qrcode, LocaleController.getString(R.string.GetQRCode), this::showQrCode)
+                    .addIf(!hideRevokeOption, R.drawable.msg_delete, LocaleController.getString(R.string.RevokeLink), true, this::revokeLink)
+                    .setGravity(Gravity.RIGHT);
+                fragment.showSimpleMenu(optionsView, options, true, -AndroidUtilities.dp(8), AndroidUtilities.dp(8));
                 return;
             }
             ActionBarPopupWindow.ActionBarPopupWindowLayout layout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(context);
@@ -405,19 +420,38 @@ public class LinkActionView extends LinearLayout {
         }
     }
 
+    private boolean colorsBound;
+
     public void updateColors() {
-        copyView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        shareView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        removeView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        copyView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
-        shareView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
-        removeView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)));
-        frameLayout.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_graySection), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), (int) (255 * 0.3f))));
-        linkView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        optionsView.setColorFilter(Theme.getColor(Theme.key_dialogTextGray3));
+        if (colorsBound) {
+            // already bound (callers run this on every theme frame): recolor in place, no new drawables
+            ThemeBind.update(copyView);
+            ThemeBind.update(shareView);
+            ThemeBind.update(removeView);
+            ThemeBind.update(frameLayout);
+            ThemeBind.update(linkView);
+            ThemeBind.update(optionsView);
+            ThemeBind.update(avatarsContainer.countTextView);
+            ThemeBind.update(avatarsContainer);
+            if (qrCodeBottomSheet != null) {
+                qrCodeBottomSheet.updateColors();
+            }
+            return;
+        }
+        colorsBound = true;
+        // bindings: re-applied on theme switches
+        ThemeBind.textColor(copyView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.textColor(shareView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.textColor(removeView, Theme.key_featuredStickers_buttonText);
+        ThemeBind.selectorBackground(copyView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.of(Theme.key_featuredStickers_addButtonPressed));
+        ThemeBind.selectorBackground(shareView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.of(Theme.key_featuredStickers_addButtonPressed));
+        ThemeBind.selectorBackground(removeView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)), ThemeBind.of(Theme.key_chat_attachAudioBackground), ThemeBind.alpha(Theme.key_windowBackgroundWhite, 120));
+        ThemeBind.selectorBackground(frameLayout, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(21), Theme.getColor(Theme.key_graySection), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_listSelector), (int) (255 * 0.3f))), ThemeBind.of(Theme.key_graySection), ThemeBind.alpha(Theme.key_listSelector, (int) (255 * 0.3f)));
+        ThemeBind.textColor(linkView, Theme.key_windowBackgroundWhiteBlackText);
+        ThemeBind.colorFilter(optionsView, Theme.key_dialogTextGray3, PorterDuff.Mode.SRC_ATOP);
         //optionsView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 1));
-        avatarsContainer.countTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
-        avatarsContainer.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), 0, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText), (int) (255 * 0.3f))));
+        ThemeBind.textColor(avatarsContainer.countTextView, Theme.key_windowBackgroundWhiteBlueText);
+        ThemeBind.selectorBackground(avatarsContainer, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(6), 0, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText), (int) (255 * 0.3f))), null, ThemeBind.alpha(Theme.key_windowBackgroundWhiteBlueText, (int) (255 * 0.3f)));
 
         if (qrCodeBottomSheet != null) {
             qrCodeBottomSheet.updateColors();
@@ -519,7 +553,7 @@ public class LinkActionView extends LinearLayout {
         AlertDialog dialog = builder.create();
         TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(button, Theme.key_text_RedBold);
         }
         builder.show();
     }
@@ -528,11 +562,11 @@ public class LinkActionView extends LinearLayout {
         this.delegate = delegate;
     }
 
-    public void setUsers(int usersCount, ArrayList<TLRPC.User> importers) {
+    public void setUsers(int usersCount, ArrayList<TLGen_User> importers) {
         setUsers(usersCount, importers, false);
     }
 
-    public void setUsers(int usersCount, ArrayList<TLRPC.User> importers, boolean animated) {
+    public void setUsers(int usersCount, ArrayList<TLGen_User> importers, boolean animated) {
         this.usersCount = usersCount;
         if (usersCount == 0) {
             avatarsContainer.setVisibility(View.GONE);
@@ -561,7 +595,7 @@ public class LinkActionView extends LinearLayout {
 
     private String loadedInviteLink;
 
-    public void loadUsers(TLRPC.TL_chatInviteExported invite, long chatId) {
+    public void loadUsers(TLGen_ExportedChatInvite invite, long chatId) {
         if (invite == null) {
             setUsers(0, null, false);
             return;
@@ -569,13 +603,12 @@ public class LinkActionView extends LinearLayout {
         if (!TextUtils.equals(loadedInviteLink, invite.link)) {
             setUsers(invite.usage, invite.importers, false);
             if (invite.usage > 0 && invite.importers == null && !loadingImporters) {
-                TLRPC.TL_messages_getChatInviteImporters req = new TLRPC.TL_messages_getChatInviteImporters();
+                TLMethod_messages_getChatInviteImporters req = new TLMethod_messages_getChatInviteImporters();
                 if (invite.link != null) {
-                    req.flags |= 2;
                     req.link = invite.link;
                 }
                 req.peer = MessagesController.getInstance(UserConfig.selectedAccount).getInputPeer(-chatId);
-                req.offset_user = new TLRPC.TL_inputUserEmpty();
+                req.offset_user = new TLGen_InputUser_inputUserEmpty();
                 req.limit = Math.min(invite.usage, 3);
 
                 loadingImporters = true;
@@ -584,7 +617,7 @@ public class LinkActionView extends LinearLayout {
                         loadingImporters = false;
                         loadedInviteLink = invite.link;
                         if (error == null) {
-                            TLRPC.TL_messages_chatInviteImporters inviteImporters = (TLRPC.TL_messages_chatInviteImporters) response;
+                            TLGen_messages_ChatInviteImporters inviteImporters = (TLGen_messages_ChatInviteImporters) response;
                             if (invite.importers == null) {
                                 invite.importers = new ArrayList<>(3);
                             }

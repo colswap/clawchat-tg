@@ -5,6 +5,7 @@ import static org.telegram.messenger.AndroidUtilities.lerp;
 import static org.telegram.messenger.LocaleController.formatPluralString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -43,12 +44,14 @@ import org.telegram.messenger.utils.FBool;
 import org.telegram.messenger.utils.GradientProtectionDrawable;
 import org.telegram.messenger.utils.TextWatcherImpl;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Adapters.FiltersView;
 import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.Cells.TextCheckCell2;
@@ -74,7 +77,10 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Components.chat.layouts.ChatActivityFadeView;
+import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.FilteredSearchView;
+import org.telegram.ui.LaunchActivity;
+import org.telegram.ui.Stories.StoriesListPlaceProvider;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.TopicsFragment;
 import org.telegram.ui.community.cells.CommunityPendingRequestCell;
@@ -87,7 +93,7 @@ import java.util.ArrayList;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
-public class CommunitySheet extends BottomSheet implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
+public class CommunitySheet extends BottomSheet implements NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target, DialogCell.DialogCellDelegate {
 
     private static final int ANIMATOR_ID_SEARCH_MESSAGES_VISIBLE = 1;
     private static final int ANIMATOR_ID_SEARCH_CHATS_VISIBLE = 2;
@@ -112,8 +118,8 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
 
     private final long communityId;
 
-    private TLRPC.Chat currentCommunity;
-    private TLRPC.ChatFull communityInfo;
+    private TLGen_Chat currentCommunity;
+    private TLGen_ChatFull communityInfo;
     private boolean collapsedInDialogs;
     private ButtonWithCounterView addChatToCommunityButton;
     private ButtonWithCounterView closeChatToCommunityButton;
@@ -137,14 +143,14 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     private CommunityUtils.PendingRequests pendingRequestsList;
 
     private final boolean onlyChatsMode;
-    private final Utilities.Callback<TLRPC.Chat> chatsToAddCallback;
+    private final Utilities.Callback<TLGen_Chat> chatsToAddCallback;
 
     public CommunitySheet(BaseFragment fragment, long communityId) {
         this(fragment, communityId, null, null);
     }
 
     public CommunitySheet(BaseFragment fragment, long communityId,
-                          ArrayList<TLRPC.Chat> chatsToAddToCommunity, Utilities.Callback<TLRPC.Chat> chatsToAddCallback
+                          ArrayList<TLGen_Chat> chatsToAddToCommunity, Utilities.Callback<TLGen_Chat> chatsToAddCallback
     ) {
         super(fragment.getContext(), true, true, fragment.getResourceProvider());
         AndroidUtilities.enableEdgeToEdge(getWindow());
@@ -191,7 +197,9 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
                 super.onScrolled(recyclerView, dx, dy);
-                AndroidUtilities.hideKeyboard(chatsSearchView.editText);
+                if (foundChatsView.scrollingByUser) {
+                    AndroidUtilities.hideKeyboard(chatsSearchView.editText);
+                }
             }
         });
         foundChatsView.setClipToPadding(false);
@@ -373,7 +381,7 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
             items.add(UItem.asSpace(5, dp(14.33f)));
         }
 
-        CommunityUtils.fillLinkedPeers(currentAccount, items, communityId, true);
+        CommunityUtils.fillLinkedPeers(currentAccount, items, this, communityId, true);
     }
 
     private void fillItemsRequests(ArrayList<UItem> items, UniversalAdapter adapter) {
@@ -413,7 +421,7 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
             final String query = search && lastSearchChatsString != null ?
                 lastSearchChatsString.toLowerCase() : null;
 
-            for (TLRPC.Chat chat : chatsToAddToCommunity) {
+            for (TLGen_Chat chat : chatsToAddToCommunity) {
                 if (search && !TextUtils.isEmpty(query)) {
                     if (chat.title != null) {
                         String title = chat.title.toLowerCase();
@@ -429,8 +437,8 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     }
 
     private void onClickChatToAdd(UItem item, View view, int position, float x, float y) {
-        if (item.object instanceof TLRPC.Chat) {
-            final TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        if (item.object instanceof TLGen_Chat) {
+            final TLGen_Chat chat = (TLGen_Chat) item.object;
             if (onlyChatsMode) {
                 chatsToAddCallback.run(chat);
                 dismiss();
@@ -466,18 +474,18 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
         }
 
 
-        final TLRPC.Chat chat;
-        final TLRPC.User user;
+        final TLGen_Chat chat;
+        final TLGen_User user;
         final boolean isChannel;
         final long dialogId;
 
-        if (item.object instanceof TLRPC.Chat) {
-            chat = (TLRPC.Chat) item.object;
+        if (item.object instanceof TLGen_Chat) {
+            chat = (TLGen_Chat) item.object;
             user = null;
             isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
             dialogId = -chat.id;
-        } else if (item.object instanceof TLRPC.User) {
-            user = (TLRPC.User) item.object;
+        } else if (item.object instanceof TLGen_User) {
+            user = (TLGen_User) item.object;
             chat = null;
             isChannel = false;
             dialogId = user.id;
@@ -489,8 +497,8 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
         final CommunityChatType communityChatType = CommunityUtils.getCommunityChatType(currentAccount, dialogId);
         if (communityChatType == CommunityChatType.YouAreIn || communityChatType == CommunityChatType.YouCanView) {
             if (parentFragment instanceof ChatActivity) {
-                TLRPC.Chat parentChat = ((ChatActivity) parentFragment).getCurrentChat();
-                TLRPC.User parentUser = ((ChatActivity) parentFragment).getCurrentUser();
+                TLGen_Chat parentChat = ((ChatActivity) parentFragment).getCurrentChat();
+                TLGen_User parentUser = ((ChatActivity) parentFragment).getCurrentUser();
                 if (parentChat != null && parentChat.id == -dialogId || parentUser != null && parentUser.id == dialogId) {
                     dismiss();
                     return;
@@ -537,14 +545,14 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
         final boolean isBot;
         final boolean canRemoveChatFromCommunity;
 
-        if (item.object instanceof TLRPC.Chat) {
-            final TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        if (item.object instanceof TLGen_Chat) {
+            final TLGen_Chat chat = (TLGen_Chat) item.object;
             dialogId = -chat.id;
             isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
             isBot = false;
             canRemoveChatFromCommunity = ChatObject.canRemoveChatFromCommunity(chat, currentCommunity);
-        } else if (item.object instanceof TLRPC.User) {
-            final TLRPC.User user = (TLRPC.User) item.object;
+        } else if (item.object instanceof TLGen_User) {
+            final TLGen_User user = (TLGen_User) item.object;
             dialogId = user.id;
             isChannel = false;
             isBot = UserObject.isBot(user);
@@ -584,8 +592,8 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     private boolean checkPendingRequestClick(UItem item) {
         if (item.object instanceof CommunityPendingRequestCell.Data) {
             final CommunityPendingRequestCell.Data data = (CommunityPendingRequestCell.Data) item.object;
-            final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-data.dialogToAdd);
-            final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(data.dialogToAdd);
+            final TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-data.dialogToAdd);
+            final TLGen_User user = MessagesController.getInstance(currentAccount).getUser(data.dialogToAdd);
 
             if (user != null) {
                 parentFragment.presentFragment(ChatActivity.of(user.id));
@@ -605,7 +613,7 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             if (chatFull.id == communityId) {
                 communityInfo = chatFull;
                 communityPage.listView.adapter.update(true);
@@ -663,11 +671,11 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private void init(Context context) {
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatInfoDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.updateInterfaces);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
 
         backgroundPaint.setColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
-        fixNavigationBar(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+        fixNavigationBarKey(Theme.key_windowBackgroundGray);
 
         containerView = new ContainerView(context);
 
@@ -730,10 +738,10 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
 
             actionBar = new ActionBar(context, resourcesProvider);
             actionBar.setOccupyStatusBar(false);
-            actionBar.setTitleColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), false);
+            ThemeBind.actionBarTitleColor(actionBar, Theme.key_windowBackgroundWhiteBlackText, CommunitySheet.this.resourcesProvider);
+            ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarActionModeDefaultSelector, CommunitySheet.this.resourcesProvider, false);
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-            actionBar.setItemsColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), false);
+            ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarActionModeDefaultIcon, CommunitySheet.this.resourcesProvider, false);
             actionBar.setTitle(DialogObject.getName(currentCommunity));
             actionBar.getTitleTextView().setTranslationX(-dp(18));
             actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -816,7 +824,7 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
     }
 
 
-    private ArrayList<TLRPC.Chat> chatsToAddToCommunity;
+    private ArrayList<TLGen_Chat> chatsToAddToCommunity;
 
     private void loadChatsToAddToCommunity() {
         if (addChatToCommunityButton.isLoading()) {
@@ -862,11 +870,11 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
 
             actionBar = new ActionBar(context, resourcesProvider);
             actionBar.setOccupyStatusBar(false);
-            actionBar.setTitleColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), false);
+            ThemeBind.actionBarTitleColor(actionBar, Theme.key_windowBackgroundWhiteBlackText, CommunitySheet.this.resourcesProvider);
+            ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarActionModeDefaultSelector, CommunitySheet.this.resourcesProvider, false);
             actionBar.setBackButtonImage(onlyChatsMode ? R.drawable.ic_ab_close : R.drawable.ic_ab_back);
-            actionBar.setItemsColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), false);
-            actionBar.setTitle(getString(R.string.CommunityAddAChatToCommunity));
+            ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarActionModeDefaultIcon, CommunitySheet.this.resourcesProvider, false);
+            actionBar.setTitle(getString(R.string.CommunityAddAChatToCommunityHeader));
             actionBar.getTitleTextView().setTranslationX(-dp(18));
             actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
                 @Override
@@ -943,10 +951,10 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
 
             actionBar = new ActionBar(context, resourcesProvider);
             actionBar.setOccupyStatusBar(false);
-            actionBar.setTitleColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_actionBarActionModeDefaultSelector), false);
+            ThemeBind.actionBarTitleColor(actionBar, Theme.key_windowBackgroundWhiteBlackText, CommunitySheet.this.resourcesProvider);
+            ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_actionBarActionModeDefaultSelector, CommunitySheet.this.resourcesProvider, false);
             actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-            actionBar.setItemsColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), false);
+            ThemeBind.actionBarItemsColor(actionBar, Theme.key_actionBarActionModeDefaultIcon, CommunitySheet.this.resourcesProvider, false);
             actionBar.setTitle(getString(R.string.CommunityPendingRequestsTitle));
             actionBar.getTitleTextView().setTranslationX(-dp(18));
             actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
@@ -969,6 +977,9 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
             buttonDeclineAllView.setColor(ColorUtils.blendARGB(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_windowBackgroundWhiteBlackText), 0.125f));
             buttonDeclineAllView.setText(getString(R.string.CommunityPendingRequestDeclineAll));
             buttonDeclineAllView.setRound();
+            if (buttonDeclineAllView.getBackground() != null) {
+                ThemeBind.fillBackground(buttonDeclineAllView, buttonDeclineAllView.getBackground(), ThemeBind.blend(Theme.key_windowBackgroundWhite, Theme.key_windowBackgroundWhiteBlackText, 0.125f), resourcesProvider);
+            }
             buttonDeclineAllView.setOnClickListener(v -> pendingRequestsList.onResolveAllJoinRequests(false));
             buttonsLayout.addView(buttonDeclineAllView, LayoutHelper.createLinear(0, 48, 1f, Gravity.NO_GRAVITY, 4, 0, 4, 0));
 
@@ -1177,7 +1188,7 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
 
 
 
-    private void linkToCommunity(TLRPC.Chat chat, long communityId, boolean isHidden) {
+    private void linkToCommunity(TLGen_Chat chat, long communityId, boolean isHidden) {
         final long dialogId = -chat.id;
         final boolean isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
         if (!ChatObject.isChannel(chat)) {
@@ -1346,6 +1357,65 @@ public class CommunitySheet extends BottomSheet implements NotificationCenter.No
             gradientProtectionDrawableBottom.setBounds(0, getHeight() - bottomHeight, getWidth(), getHeight());
             gradientProtectionDrawableBottom.setColor(Theme.multAlpha(getThemedColor(Theme.key_windowBackgroundGray), bottomAlpha));
             gradientProtectionDrawableBottom.draw(canvas);
+        }
+    }
+
+
+
+
+    @Override
+    public void onButtonClicked(DialogCell dialogCell) {
+        if (dialogCell.getMessage() != null) {
+            TLRPC.TL_forumTopic topic = MessagesController.getInstance(currentAccount).getTopicsController().findTopic(-dialogCell.getDialogId(), MessageObject.getTopicId(currentAccount, dialogCell.getMessage().messageOwner, true));
+            if (topic != null) {
+                ForumUtilities.openTopic(parentFragment, -dialogCell.getDialogId(), topic, 0);
+            }
+        }
+    }
+
+    @Override
+    public void onButtonLongPress(DialogCell dialogCell) {
+
+    }
+
+    @Override
+    public boolean canClickButtonInside() {
+        return true;
+    }
+
+    @Override
+    public void openStory(DialogCell dialogCell, Runnable onDone) {
+        if (MessagesController.getInstance(currentAccount).getStoriesController().hasStories(dialogCell.getDialogId())) {
+            parentFragment.getOrCreateStoryViewer().doOnAnimationReady(onDone);
+            parentFragment.getOrCreateStoryViewer().open(parentFragment.getContext(), dialogCell.getDialogId(), StoriesListPlaceProvider.of((RecyclerListView) dialogCell.getParent()));
+        }
+    }
+
+    @Override
+    public void showChatPreview(DialogCell dialogCell) {
+
+    }
+
+    @Override
+    public void openHiddenStories() {
+
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            final int gray = Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider);
+            if (backgroundPaint.getColor() != gray) {
+                setBackgroundColor(gray);
+                backgroundPaint.setColor(gray);
+                // navigation bar: follows the theme through fixNavigationBarKey (BottomSheet)
+                if (containerView != null) {
+                    containerView.invalidate();
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 }

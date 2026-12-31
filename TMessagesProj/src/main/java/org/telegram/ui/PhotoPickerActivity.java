@@ -73,6 +73,7 @@ import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -81,6 +82,7 @@ import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.DividerCell;
 import org.telegram.ui.Cells.PhotoAttachPhotoCell;
@@ -101,7 +103,9 @@ import org.telegram.ui.Components.SizeNotifierFrameLayout;
 import org.telegram.ui.Components.StickerEmptyView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HashMap;
+import java.util.List;
 
 public class PhotoPickerActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
@@ -460,7 +464,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.closeChats);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.closeChats);
         return super.onFragmentCreate();
     }
 
@@ -482,10 +486,10 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
     public View createView(Context context) {
         listSort = false;
 
-        actionBar.setBackgroundColor(Theme.getColor(dialogBackgroundKey));
-        actionBar.setTitleColor(Theme.getColor(textKey));
-        actionBar.setItemsColor(Theme.getColor(textKey), false);
-        actionBar.setItemsBackgroundColor(Theme.getColor(selectorKey), false);
+        ThemeBind.backgroundColor(actionBar, dialogBackgroundKey);
+        ThemeBind.actionBarTitleColor(actionBar, textKey);
+        ThemeBind.actionBarItemsColor(actionBar, textKey, false);
+        ThemeBind.actionBarItemsBackgroundColor(actionBar, selectorKey, false);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (selectedAlbum != null) {
             actionBar.setTitle(selectedAlbum.bucketName);
@@ -579,9 +583,9 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 }
             });
             EditTextBoldCursor editText = searchItem.getSearchField();
-            editText.setTextColor(Theme.getColor(textKey));
-            editText.setCursorColor(Theme.getColor(textKey));
-            editText.setHintTextColor(Theme.getColor(Theme.key_chat_messagePanelHint));
+            ThemeBind.textColor(editText, textKey);
+            ThemeBind.cursorColor(editText, textKey);
+            ThemeBind.hintTextColor(editText, Theme.key_chat_messagePanelHint);
         }
 
         if (selectedAlbum == null) {
@@ -761,7 +765,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 super.requestLayout();
             }
         };
-        sizeNotifierFrameLayout.setBackgroundColor(Theme.getColor(dialogBackgroundKey));
+        ThemeBind.backgroundColor(sizeNotifierFrameLayout, dialogBackgroundKey);
         fragmentView = sizeNotifierFrameLayout;
 
         listView = new RecyclerListView(context);
@@ -789,7 +793,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         });
         sizeNotifierFrameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT | Gravity.TOP));
         listView.setAdapter(listAdapter = new ListAdapter(context));
-        listView.setGlowColor(Theme.getColor(dialogBackgroundKey));
+        ThemeBind.listGlowColor(listView, dialogBackgroundKey);
         listView.setOnItemClickListener((view, position) -> {
             if (selectedAlbum == null && searchResult.isEmpty()) {
                 if (position < recentSearches.size()) {
@@ -817,15 +821,15 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                     showDialog(dialog);
                     TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                        ThemeBind.textColor(button, Theme.key_text_RedBold);
                     }
                     return;
                 }
                 return;
             }
-            ArrayList<Object> arrayList;
+            List<Object> arrayList;
             if (selectedAlbum != null) {
-                arrayList = (ArrayList) selectedAlbum.photos;
+                arrayList = selectedAlbum.photosForViewer();
             } else {
                 arrayList = (ArrayList) searchResult;
             }
@@ -933,7 +937,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         emptyView.setAnimateLayoutChange(true);
         emptyView.title.setTypeface(Typeface.DEFAULT);
         emptyView.title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-        emptyView.title.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(emptyView.title, Theme.key_windowBackgroundWhiteGrayText, getResourceProvider());
         emptyView.addView(flickerView, 0);
         if (selectedAlbum != null) {
 //            emptyView.setShowAtCenter(false);
@@ -982,7 +986,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             sizeNotifierFrameLayout.addView(shadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 3, Gravity.BOTTOM | Gravity.LEFT, 0, 0, 0, 48));
 
             frameLayout2 = new FrameLayout(context);
-            frameLayout2.setBackgroundColor(Theme.getColor(dialogBackgroundKey));
+            ThemeBind.backgroundColor(frameLayout2, dialogBackgroundKey);
             frameLayout2.setVisibility(View.INVISIBLE);
             frameLayout2.setTranslationY(AndroidUtilities.dp(48));
             sizeNotifierFrameLayout.addView(frameLayout2, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.LEFT | Gravity.BOTTOM));
@@ -993,7 +997,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             }
             commentTextView = new EditTextEmoji(context, sizeNotifierFrameLayout, null, EditTextEmoji.STYLE_DIALOG, false);
             InputFilter[] inputFilters = new InputFilter[1];
-            inputFilters[0] = new InputFilter.LengthFilter(MessagesController.getInstance(UserConfig.selectedAccount).maxCaptionLength);
+            inputFilters[0] = new InputFilter.LengthFilter(MessagesController.getInstance(UserConfig.selectedAccount).getCaptionMaxLengthLimit());
             commentTextView.setFilters(inputFilters);
             commentTextView.setHint(LocaleController.getString(R.string.AddCaption));
             commentTextView.onResume();
@@ -1053,7 +1057,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             writeButton.setBackgroundDrawable(writeButtonDrawable);
             writeButton.setImageResource(R.drawable.attach_send);
             writeButton.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            writeButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogFloatingIcon), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(writeButton, Theme.key_dialogFloatingIcon, PorterDuff.Mode.MULTIPLY);
             writeButton.setScaleType(ImageView.ScaleType.CENTER);
             if (Build.VERSION.SDK_INT >= 21) {
                 writeButton.setOutlineProvider(new ViewOutlineProvider() {
@@ -1076,8 +1080,8 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 if (chatActivity == null || maxSelectedPhotos == 1) {
                     return false;
                 }
-                TLRPC.Chat chat = chatActivity.getCurrentChat();
-                TLRPC.User user = chatActivity.getCurrentUser();
+                TLGen_Chat chat = chatActivity.getCurrentChat();
+                TLGen_User user = chatActivity.getCurrentUser();
 
                 if (sendPopupLayout == null) {
                     sendPopupLayout = new ActionBarPopupWindow.ActionBarPopupWindowLayout(getParentActivity());
@@ -1593,12 +1597,12 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             return;
         }
         searchingUser = true;
-        TLRPC.TL_contacts_resolveUsername req = new TLRPC.TL_contacts_resolveUsername();
+        TLMethod_contacts_resolveUsername req = new TLMethod_contacts_resolveUsername();
         req.username = gif ? MessagesController.getInstance(currentAccount).gifSearchBot : MessagesController.getInstance(currentAccount).imageSearchBot;
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (response != null) {
                 AndroidUtilities.runOnUIThread(() -> {
-                    TLRPC.TL_contacts_resolvedPeer res = (TLRPC.TL_contacts_resolvedPeer) response;
+                    TLGen_contacts_ResolvedPeer res = (TLGen_contacts_ResolvedPeer) response;
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     MessagesController.getInstance(currentAccount).putChats(res.chats, false);
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(res.users, res.chats, true, true);
@@ -1623,15 +1627,15 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         searching = true;
 
         TLObject object = MessagesController.getInstance(currentAccount).getUserOrChat(gif ? MessagesController.getInstance(currentAccount).gifSearchBot : MessagesController.getInstance(currentAccount).imageSearchBot);
-        if (!(object instanceof TLRPC.User)) {
+        if (!(object instanceof TLGen_User)) {
             if (searchUser) {
                 searchBotUser(gif);
             }
             return;
         }
-        TLRPC.User user = (TLRPC.User) object;
+        TLGen_User user = (TLGen_User) object;
 
-        TLRPC.TL_messages_getInlineBotResults req = new TLRPC.TL_messages_getInlineBotResults();
+        TLMethod_messages_getInlineBotResults req = new TLMethod_messages_getInlineBotResults();
         req.query = query == null ? "" : query;
         req.bot = MessagesController.getInstance(currentAccount).getInputUser(user);
         req.offset = offset;
@@ -1639,12 +1643,12 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         if (chatActivity != null) {
             long dialogId = chatActivity.getDialogId();
             if (DialogObject.isEncryptedDialog(dialogId)) {
-                req.peer = new TLRPC.TL_inputPeerEmpty();
+                req.peer = new TLGen_InputPeer_inputPeerEmpty();
             } else {
                 req.peer = getMessagesController().getInputPeer(dialogId);
             }
         } else {
-            req.peer = new TLRPC.TL_inputPeerEmpty();
+            req.peer = new TLGen_InputPeer_inputPeerEmpty();
         }
 
         final int token = ++lastSearchToken;
@@ -1657,11 +1661,11 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
             int oldCount = searchResult.size();
             if (response != null) {
 
-                TLRPC.messages_BotResults res = (TLRPC.messages_BotResults) response;
+                TLGen_messages_BotResults res = (TLGen_messages_BotResults) response;
                 nextImagesSearchOffset = res.next_offset;
 
                 for (int a = 0, count = res.results.size(); a < count; a++) {
-                    TLRPC.BotInlineResult result = res.results.get(a);
+                    TLGen_BotInlineResult result = res.results.get(a);
                     if (!gif && !"photo".equals(result.type) || gif && !"gif".equals(result.type)) {
                         continue;
                     }
@@ -1821,7 +1825,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
 
                         private void checkSlowMode() {
                             if (allowOrder && chatActivity != null) {
-                                TLRPC.Chat chat = chatActivity.getCurrentChat();
+                                TLGen_Chat chat = chatActivity.getCurrentChat();
                                 if (chat != null && !ChatObject.hasAdminRights(chat) && chat.slowmode_enabled) {
                                     if (alertOnlyOnce != 2) {
                                         AlertsCreator.showSimpleAlert(PhotoPickerActivity.this, LocaleController.getString(R.string.Slowmode), LocaleController.getString(R.string.SlowmodeSelectSendError));
@@ -1883,8 +1887,8 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                     view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                     if (forceDarckTheme) {
                         TextCell textCell = (TextCell) view;
-                        textCell.textView.setTextColor(Theme.getColor(textKey));
-                        textCell.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_voipgroup_mutedIcon), PorterDuff.Mode.MULTIPLY));
+                        ThemeBind.textColor(textCell.textView, textKey);
+                        ThemeBind.colorFilter(textCell.imageView, Theme.key_voipgroup_mutedIcon, PorterDuff.Mode.MULTIPLY);
                     }
                     break;
                 }
@@ -1904,6 +1908,7 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
                 case 0: {
                     PhotoAttachPhotoCell cell = (PhotoAttachPhotoCell) holder.itemView;
                     cell.setItemSize(itemSize);
+                    cell.setUnderColor(Theme.getColor(dialogBackgroundKey));
 
                     BackupImageView imageView = cell.getImageView();
                     cell.setTag(position);
@@ -1982,12 +1987,10 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
         themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, textKey));
         themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, selectorKey));
         themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCH, null, null, null, null, textKey));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SEARCHPLACEHOLDER, null, null, null, null, Theme.key_chat_messagePanelHint));
         themeDescriptions.add(new ThemeDescription(searchItem != null ? searchItem.getSearchField() : null, ThemeDescription.FLAG_CURSORCOLOR, null, null, null, null, textKey));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, dialogBackgroundKey));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, null, new Drawable[]{Theme.chat_attachEmptyDrawable}, null, Theme.key_chat_attachEmptyImage));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, null, null, null, Theme.key_chat_attachPhotoBackground));
 
         return themeDescriptions;
@@ -1996,5 +1999,12 @@ public class PhotoPickerActivity extends BaseFragment implements NotificationCen
     @Override
     public boolean isLightStatusBar() {
         return AndroidUtilities.computePerceivedBrightness(Theme.getColor(Theme.key_windowBackgroundGray)) > 0.721f;
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_chat_attachEmptyImage);
     }
 }

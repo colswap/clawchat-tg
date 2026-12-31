@@ -37,11 +37,12 @@ import android.widget.RemoteViews;
 
 import androidx.core.app.NotificationCompat;
 
-import com.google.android.exoplayer2.C;
+import androidx.media3.common.C;
 
 import org.telegram.messenger.audioinfo.AudioInfo;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AudioPlayerAlert;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -66,10 +67,11 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
     private AudioManager audioManager;
 
     private static boolean supportBigNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN;
-    private static boolean supportLockScreenControls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || !TextUtils.isEmpty(AndroidUtilities.getSystemProperty("ro.miui.ui.version.code"));
+    // legacy RemoteControlClient registers one more media session on every play, on HyperOS that pauses other players and mutes the stream
+    private static boolean supportLockScreenControls = Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !TextUtils.isEmpty(AndroidUtilities.getSystemProperty("ro.miui.ui.version.code"));
 
-    private TelegramMediaSession sessionHolder;
-    private MediaSessionCompat mediaSession;
+    // kept across service restarts: a new session on every voice/round message play (HyperOS) pauses other players and mutes the stream
+    private static MediaSessionCompat mediaSession;
     private PlaybackStateCompat.Builder playbackState;
     private Bitmap albumArtPlaceholder;
     private int notificationMessageID;
@@ -113,13 +115,121 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         });
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            sessionHolder = TelegramMediaSession.getInstance(getApplicationContext());
-            mediaSession = sessionHolder.getSession();
+            if (mediaSession == null) {
+                mediaSession = new MediaSessionCompat(getApplicationContext(), "telegramAudioPlayer");
+            }
             playbackState = new PlaybackStateCompat.Builder();
             albumArtPlaceholder = Bitmap.createBitmap(AndroidUtilities.dp(102), AndroidUtilities.dp(102), Bitmap.Config.ARGB_8888);
             Drawable placeholder = getResources().getDrawable(R.drawable.nocover_big);
             placeholder.setBounds(0, 0, albumArtPlaceholder.getWidth(), albumArtPlaceholder.getHeight());
             placeholder.draw(new Canvas(albumArtPlaceholder));
+            mediaSession.setCallback(new MediaSessionCompat.Callback() {
+                @Override
+                public void onPlay() {
+                    MediaController.getInstance().playMessage(MediaController.getInstance().getPlayingMessageObject());
+                }
+
+                @Override
+                public void onPause() {
+                    MediaController.getInstance().pauseMessage(MediaController.getInstance().getPlayingMessageObject());
+                }
+
+                @Override
+                public void onSkipToNext() {
+                    MessageObject playingMessageObject = MediaController.getInstance().getPlayingMessageObject();
+                    if (playingMessageObject != null && playingMessageObject.isMusic()) {
+                        MediaController.getInstance().playNextMessage();
+                    }
+                }
+
+                @Override
+                public void onSkipToPrevious() {
+                    MessageObject playingMessageObject = MediaController.getInstance().getPlayingMessageObject();
+                    if (playingMessageObject != null && playingMessageObject.isMusic()) {
+                        MediaController.getInstance().playPreviousMessage();
+                    }
+                }
+
+                @Override
+                public void onSeekTo(long pos) {
+                    MessageObject object = MediaController.getInstance().getPlayingMessageObject();
+                    if (object != null) {
+                        MediaController.getInstance().seekToProgress(object, pos / 1000 / (float) object.getDuration());
+                        updatePlaybackState(pos);
+                    }
+                }
+
+                @Override
+                public void onSetRepeatMode(int repeatMode) {
+                    int newMode;
+                    switch (repeatMode) {
+                        case PlaybackStateCompat.REPEAT_MODE_ONE:
+                            newMode = 2;
+                            break;
+                        case PlaybackStateCompat.REPEAT_MODE_ALL:
+                        case PlaybackStateCompat.REPEAT_MODE_GROUP:
+                            newMode = 1;
+                            break;
+                        default:
+                            newMode = 0;
+                            break;
+                    }
+                    SharedConfig.setRepeatMode(newMode);
+                    updateRepeatMode();
+                    MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
+                    if (messageObject != null) {
+                        createNotification(messageObject, false);
+                    }
+                }
+
+                @Override
+                public void onSetShuffleMode(int shuffleMode) {
+                    if (shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_ALL || shuffleMode == PlaybackStateCompat.SHUFFLE_MODE_GROUP) {
+                        if (!SharedConfig.shuffleMusic) {
+                            MediaController.getInstance().setPlaybackOrderType(2);
+                        }
+                    } else {
+                        if (SharedConfig.shuffleMusic) {
+                            MediaController.getInstance().setPlaybackOrderType(0);
+                        }
+                    }
+                    updateShuffleMode();
+                    MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
+                    if (messageObject != null) {
+                        createNotification(messageObject, false);
+                    }
+                }
+
+                @Override
+                public void onCustomAction(String action, android.os.Bundle extras) {
+                    if (NOTIFY_REPEAT.equals(action)) {
+                        SharedConfig.setRepeatMode((SharedConfig.repeatMode + 1) % 3);
+                        updateRepeatMode();
+                        if (AudioPlayerAlert.instance != null) {
+                            AudioPlayerAlert.instance.updateRepeatButton();
+                        }
+                    } else if (NOTIFY_SHUFFLE.equals(action)) {
+                        if (SharedConfig.shuffleMusic) {
+                            MediaController.getInstance().setPlaybackOrderType(0);
+                        } else {
+                            MediaController.getInstance().setPlaybackOrderType(2);
+                        }
+                        updateShuffleMode();
+                        if (AudioPlayerAlert.instance != null) {
+                            AudioPlayerAlert.instance.updateRepeatButton();
+                        }
+                    }
+                    MessageObject messageObject = MediaController.getInstance().getPlayingMessageObject();
+                    if (messageObject != null) {
+                        createNotification(messageObject, false);
+                    }
+                }
+
+                @Override
+                public void onStop() {
+                    //stopSelf();
+                }
+            });
             mediaSession.setActive(true);
             updateRepeatMode();
             updateShuffleMode();
@@ -188,8 +298,8 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         int size = big ? 600 : 100;
         Bitmap bitmap = null;
         try {
-            if (userOrChat instanceof TLRPC.User) {
-                TLRPC.User user = (TLRPC.User) userOrChat;
+            if (userOrChat instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) userOrChat;
                 TLRPC.FileLocation photoPath = big ? user.photo.photo_big : user.photo.photo_small;
                 if (photoPath != null) {
                     File path = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(photoPath, true);
@@ -207,7 +317,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
                     }
                 }
             } else {
-                TLRPC.Chat chat = (TLRPC.Chat) userOrChat;
+                TLGen_Chat chat = (TLGen_Chat) userOrChat;
                 TLRPC.FileLocation photoPath = big ? chat.photo.photo_big : chat.photo.photo_small;
                 if (photoPath != null) {
                     File path = FileLoader.getInstance(UserConfig.selectedAccount).getPathToAttach(photoPath, true);
@@ -231,10 +341,10 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         if (!big) {
             Theme.createDialogsResources(this);
             AvatarDrawable placeholder;
-            if (userOrChat instanceof TLRPC.User) {
-                placeholder = new AvatarDrawable((TLRPC.User) userOrChat);
+            if (userOrChat instanceof TLGen_User) {
+                placeholder = new AvatarDrawable((TLGen_User) userOrChat);
             } else {
-                placeholder = new AvatarDrawable((TLRPC.Chat) userOrChat);
+                placeholder = new AvatarDrawable((TLGen_Chat) userOrChat);
             }
             placeholder.setRoundRadius(1);
             bitmap = Bitmap.createBitmap(AndroidUtilities.dp(size), AndroidUtilities.dp(size), Bitmap.Config.ARGB_8888);
@@ -257,15 +367,15 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             intent.setAction(Intent.ACTION_VIEW);
             long fromId = 0;
             TLRPC.Message owner = messageObject.messageOwner;
-            if (owner.peer_id instanceof TLRPC.TL_peerUser) {
+            if (owner.peer_id instanceof TLGen_Peer_peerUser) {
                 fromId = owner.peer_id.user_id;
-            } else if (owner.peer_id instanceof TLRPC.TL_peerChat) {
+            } else if (owner.peer_id instanceof TLGen_Peer_peerChat) {
                 fromId = owner.peer_id.chat_id;
-            } else if (owner.peer_id instanceof TLRPC.TL_peerChannel) {
+            } else if (owner.peer_id instanceof TLGen_Peer_peerChannel) {
                 fromId = owner.peer_id.channel_id;
             }
             if (fromId != 0) {
-                if (owner.peer_id instanceof TLRPC.TL_peerUser) {
+                if (owner.peer_id instanceof TLGen_Peer_peerUser) {
                     intent.setData(Uri.parse("tg://openmessage?user_id=" + fromId + "&message_id=" + messageObject.getId()));
                 } else {
                     intent.setData(Uri.parse("tg://openmessage?chat_id=" + fromId + "&message_id=" + messageObject.getId()));
@@ -300,7 +410,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
         } else if (messageObject.isVoice() || messageObject.isRoundVideo()) {
             long senderId = messageObject.getSenderId();
             if (messageObject.isFromUser()) {
-                TLRPC.User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(senderId);
+                TLGen_User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(senderId);
                 if (user != null) {
                     contentTitle = UserObject.getUserName(user);
                     fullAlbumArt = getAvatarBitmap(user, true, !forBitmap);
@@ -308,7 +418,7 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
 
                 }
             } else {
-                TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-senderId);
+                TLGen_Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-senderId);
                 if (chat != null) {
                     contentTitle = chat.title;
                     fullAlbumArt = getAvatarBitmap(chat, true, !forBitmap);
@@ -714,7 +824,13 @@ public class MusicPlayerService extends Service implements NotificationCenter.No
             metadataEditor.apply();
             audioManager.unregisterRemoteControlClient(remoteControlClient);
         }
-        // mediaSession is owned by TelegramMediaSession (process singleton) — do NOT release here.
+        if (mediaSession != null) {
+            mediaSession.setCallback(null);
+            // the session is reused, so don't leave the last PLAYING state behind for system media controls
+            mediaSession.setPlaybackState(new PlaybackStateCompat.Builder().setState(PlaybackStateCompat.STATE_STOPPED, 0, 0).build());
+            mediaSession.setMetadata(null);
+            mediaSession.setActive(false);
+        }
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingDidSeek);
             NotificationCenter.getInstance(a).removeObserver(this, NotificationCenter.messagePlayingPlayStateChanged);

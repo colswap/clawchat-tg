@@ -34,11 +34,16 @@ import androidx.annotation.Keep;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.BaseCell;
+import org.telegram.ui.Cells.RippleDrawableSafe;
 
 import me.vkryl.android.animator.BoolAnimator;
 
-public class Switch extends View {
+public class Switch extends View implements Theme.Colorable {
+
+    @Override
+    public void updateColors() {
+        colorSet = 0; // the ripple color is re-read from the theme on the next press
+    }
     private final BoolAnimator animatorIconVisibility = new BoolAnimator(this, CubicBezierInterpolator.EASE_OUT_QUINT, 380L, true);
 
     private RectF rectF;
@@ -194,7 +199,7 @@ public class Switch extends View {
                 new int[][]{StateSet.WILD_CARD},
                 new int[]{0}
             );
-            rippleDrawable = new BaseCell.RippleDrawableSafe(colorStateList, null, maskDrawable);
+            rippleDrawable = new RippleDrawableSafe(colorStateList, null, maskDrawable);
             if (Build.VERSION.SDK_INT >= 23) {
                 rippleDrawable.setRadius(AndroidUtilities.dp(18));
             }

@@ -402,8 +402,8 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             NotificationCenter.getInstance(listeningCurrentAccount).removeObserver(this, NotificationCenter.fileLoaded);
             NotificationCenter.getInstance(listeningCurrentAccount).removeObserver(this, NotificationCenter.fileLoadFailed);
         } else {
-            NotificationCenter.getInstance(account).addObserver(this, NotificationCenter.fileLoaded);
-            NotificationCenter.getInstance(account).addObserver(this, NotificationCenter.fileLoadFailed);
+            NotificationCenter.getInstance(account).addWeakObserver(this, NotificationCenter.fileLoaded);
+            NotificationCenter.getInstance(account).addWeakObserver(this, NotificationCenter.fileLoadFailed);
         }
         listeningCurrentAccount = account;
     }
@@ -643,6 +643,8 @@ public class VideoSeekPreviewImage extends View implements NotificationCenter.No
             matrix.reset();
             float scale = getMeasuredWidth() / (float) bitmapToDraw.getWidth();
             matrix.preScale(scale, scale);
+            // the shader keeps a copy of the matrix, so the scale for the current size has to be set again
+            bitmapShader.setLocalMatrix(matrix);
             bitmapRect.set(0, 0, getMeasuredWidth(), getMeasuredHeight());
             canvas.drawRoundRect(bitmapRect, dp(6), dp(6), bitmapPaint);
             frameDrawable.setBounds(0, 0, getMeasuredWidth(), getMeasuredHeight());

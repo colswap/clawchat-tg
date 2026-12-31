@@ -24,8 +24,8 @@ import org.telegram.SQLite.SQLiteCursor;
 import org.telegram.SQLite.SQLitePreparedStatement;
 import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.LaunchActivity;
 
@@ -160,7 +160,7 @@ public class DownloadController extends BaseController implements NotificationCe
             preloadStories = preset.preloadStories;
         }
 
-        public void set(TLRPC.TL_autoDownloadSettings settings) {
+        public void set(TLGen_AutoDownloadSettings settings) {
             preloadMusic = settings.audio_preload_next;
             preloadVideo = settings.video_preload_large;
             lessCallData = settings.phonecalls_less_data;
@@ -353,13 +353,13 @@ public class DownloadController extends BaseController implements NotificationCe
             return;
         }
         loadingAutoDownloadConfig = true;
-        TL_account.getAutoDownloadSettings req = new TL_account.getAutoDownloadSettings();
+        TLMethod_account_getAutoDownloadSettings req = new TLMethod_account_getAutoDownloadSettings();
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             loadingAutoDownloadConfig = false;
             getUserConfig().autoDownloadConfigLoadTime = System.currentTimeMillis();
             getUserConfig().saveConfig(false);
             if (response != null) {
-                TL_account.autoDownloadSettings res = (TL_account.autoDownloadSettings) response;
+                TLGen_account_AutoDownloadSettings res = (TLGen_account_AutoDownloadSettings) response;
                 lowPreset.set(res.low);
                 lowPreset.preloadStories = false;
                 mediumPreset.set(res.medium);
@@ -705,7 +705,7 @@ public class DownloadController extends BaseController implements NotificationCe
             return 0;
         }
         int index;
-        TLRPC.Peer peer = msg.peer_id;
+        TLGen_Peer peer = msg.peer_id;
         if (peer != null) {
             if (peer.user_id != 0) {
                 if (getContactsController().contactsDict.containsKey(peer.user_id)) {
@@ -714,15 +714,15 @@ public class DownloadController extends BaseController implements NotificationCe
                     index = 1;
                 }
             } else if (peer.chat_id != 0) {
-                if (msg.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
+                if (msg.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
                     index = 0;
                 } else {
                     index = 2;
                 }
             } else {
-                TLRPC.Chat chat = msg.peer_id.channel_id != 0 ? getMessagesController().getChat(msg.peer_id.channel_id) : null;
+                TLGen_Chat chat = msg.peer_id.channel_id != 0 ? getMessagesController().getChat(msg.peer_id.channel_id) : null;
                 if (ChatObject.isChannel(chat) && chat.megagroup) {
-                    if (msg.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
+                    if (msg.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
                         index = 0;
                     } else {
                         index = 2;
@@ -795,7 +795,7 @@ public class DownloadController extends BaseController implements NotificationCe
             return 0;
         }
         int index;
-        TLRPC.Peer peer = msg.peer_id;
+        TLGen_Peer peer = msg.peer_id;
         if (peer != null) {
             if (peer.user_id != 0) {
                 if (getContactsController().contactsDict.containsKey(peer.user_id)) {
@@ -804,15 +804,15 @@ public class DownloadController extends BaseController implements NotificationCe
                     index = 1;
                 }
             } else if (peer.chat_id != 0) {
-                if (msg.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
+                if (msg.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
                     index = 0;
                 } else {
                     index = 2;
                 }
             } else {
-                TLRPC.Chat chat = msg.peer_id.channel_id != 0 ? getMessagesController().getChat(msg.peer_id.channel_id) : null;
+                TLGen_Chat chat = msg.peer_id.channel_id != 0 ? getMessagesController().getChat(msg.peer_id.channel_id) : null;
                 if (ChatObject.isChannel(chat) && chat.megagroup) {
-                    if (msg.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
+                    if (msg.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(msg.from_id.user_id)) {
                         index = 0;
                     } else {
                         index = 2;
@@ -876,7 +876,7 @@ public class DownloadController extends BaseController implements NotificationCe
             return 0;
         }
         int index;
-        TLRPC.Peer peer = message.peer_id;
+        TLGen_Peer peer = message.peer_id;
         if (peer != null) {
             if (peer.user_id != 0) {
                 if (getContactsController().contactsDict.containsKey(peer.user_id)) {
@@ -885,15 +885,15 @@ public class DownloadController extends BaseController implements NotificationCe
                     index = 1;
                 }
             } else if (peer.chat_id != 0) {
-                if (message.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
+                if (message.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
                     index = 0;
                 } else {
                     index = 2;
                 }
             } else {
-                TLRPC.Chat chat = message.peer_id.channel_id != 0 ? getMessagesController().getChat(message.peer_id.channel_id) : null;
+                TLGen_Chat chat = message.peer_id.channel_id != 0 ? getMessagesController().getChat(message.peer_id.channel_id) : null;
                 if (ChatObject.isChannel(chat) && chat.megagroup) {
-                    if (message.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
+                    if (message.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
                         index = 0;
                     } else {
                         index = 2;
@@ -958,7 +958,7 @@ public class DownloadController extends BaseController implements NotificationCe
             return 0;
         }
         int index;
-        TLRPC.Peer peer = message.peer_id;
+        TLGen_Peer peer = message.peer_id;
         if (peer != null) {
             if (peer.user_id != 0) {
                 if (getContactsController().contactsDict.containsKey(peer.user_id)) {
@@ -967,15 +967,15 @@ public class DownloadController extends BaseController implements NotificationCe
                     index = 1;
                 }
             } else if (peer.chat_id != 0) {
-                if (message.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
+                if (message.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
                     index = 0;
                 } else {
                     index = 2;
                 }
             } else {
-                TLRPC.Chat chat = message.peer_id.channel_id != 0 ? getMessagesController().getChat(message.peer_id.channel_id) : null;
+                TLGen_Chat chat = message.peer_id.channel_id != 0 ? getMessagesController().getChat(message.peer_id.channel_id) : null;
                 if (ChatObject.isChannel(chat) && chat.megagroup) {
-                    if (message.from_id instanceof TLRPC.TL_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
+                    if (message.from_id instanceof TLGen_Peer_peerUser && getContactsController().contactsDict.containsKey(message.from_id.user_id)) {
                         index = 0;
                     } else {
                         index = 2;
@@ -1065,7 +1065,7 @@ public class DownloadController extends BaseController implements NotificationCe
     }
 
     public void savePresetToServer(int type) {
-        TL_account.saveAutoDownloadSettings req = new TL_account.saveAutoDownloadSettings();
+        TLMethod_account_saveAutoDownloadSettings req = new TLMethod_account_saveAutoDownloadSettings();
         Preset preset;
         boolean enabled;
         if (type == 0) {
@@ -1078,7 +1078,7 @@ public class DownloadController extends BaseController implements NotificationCe
             preset = getCurrentRoamingPreset();
             enabled = roamingPreset.enabled;
         }
-        req.settings = new TLRPC.TL_autoDownloadSettings();
+        req.settings = new TLGen_AutoDownloadSettings();
         req.settings.audio_preload_next = preset.preloadMusic;
         req.settings.video_preload_large = preset.preloadVideo;
         req.settings.phonecalls_less_data = preset.lessCallData;
@@ -1489,8 +1489,8 @@ public class DownloadController extends BaseController implements NotificationCe
                         state.bindByteBuffer(1, data);
                         state.bindInteger(2, parentObject.getDocument().dc_id);
                         state.bindLong(3, parentObject.getDocument().id);
-                        state.bindLong(4, System.currentTimeMillis());
                         state.bindInteger(4, 0);
+                        state.bindLong(5, System.currentTimeMillis());
 
                         state.step();
                         state.dispose();
@@ -1536,40 +1536,7 @@ public class DownloadController extends BaseController implements NotificationCe
                     try {
                         String req = String.format(Locale.ENGLISH, "UPDATE downloading_documents SET state = 1, date = %d WHERE hash = %d AND id = %d", System.currentTimeMillis(), parentObject.getDocument().dc_id,  parentObject.getDocument().id);
                         getMessagesStorage().getDatabase().executeFast(req).stepThis().dispose();
-                        SQLiteCursor cursor = getMessagesStorage().getDatabase().queryFinalized("SELECT COUNT(*) FROM downloading_documents WHERE state = 1");
-                        int count = 0;
-                        if (cursor.next()) {
-                            count = cursor.intValue(0);
-                        }
-                        cursor.dispose();
-
-                        cursor = getMessagesStorage().getDatabase().queryFinalized("SELECT state FROM downloading_documents WHERE state = 1");
-                        if (cursor.next()) {
-                            int state = cursor.intValue(0);
-                        }
-                        cursor.dispose();
-
-                        int limitDownloadsDocuments = 100;
-                        if (count > limitDownloadsDocuments) {
-                            cursor = getMessagesStorage().getDatabase().queryFinalized("SELECT hash, id FROM downloading_documents WHERE state = 1 ORDER BY date ASC LIMIT " + (limitDownloadsDocuments - count));
-                            ArrayList<DownloadingDocumentEntry> entriesToRemove = new ArrayList<>();
-                            while (cursor.next()) {
-                                DownloadingDocumentEntry entry = new DownloadingDocumentEntry();
-                                entry.hash = cursor.intValue(0);
-                                entry.id = cursor.longValue(1);
-                                entriesToRemove.add(entry);
-                            }
-                            cursor.dispose();
-
-                            SQLitePreparedStatement state = getMessagesStorage().getDatabase().executeFast("DELETE FROM downloading_documents WHERE hash = ? AND id = ?");
-                            for (int i = 0; i < entriesToRemove.size(); i++) {
-                                state.requery();
-                                state.bindInteger(1, entriesToRemove.get(i).hash);
-                                state.bindLong(2, entriesToRemove.get(i).id);
-                                state.step();
-                            }
-                            state.dispose();
-                        }
+                        getMessagesStorage().getDatabase().executeFast("DELETE FROM downloading_documents WHERE state = 1 AND rowid NOT IN (SELECT rowid FROM downloading_documents WHERE state = 1 ORDER BY date DESC LIMIT 100)").stepThis().dispose();
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
@@ -1650,17 +1617,13 @@ public class DownloadController extends BaseController implements NotificationCe
         return unviewedDownloads.size() > 0;
     }
 
-    private class DownloadingDocumentEntry {
-        long id;
-        int hash;
-    }
-
     public void loadDownloadingFiles() {
         getMessagesStorage().getStorageQueue().postRunnable(() -> {
             ArrayList<MessageObject> downloadingMessages = new ArrayList<>();
             ArrayList<MessageObject> recentlyDownloadedMessages = new ArrayList<>();
             ArrayList<MessageObject> newMessages = new ArrayList<>();
             try {
+                getMessagesStorage().getDatabase().executeFast("DELETE FROM downloading_documents WHERE state = 1 AND rowid NOT IN (SELECT rowid FROM downloading_documents WHERE state = 1 ORDER BY date DESC LIMIT 100)").stepThis().dispose();
                 SQLiteCursor cursor2 = getMessagesStorage().getDatabase().queryFinalized("SELECT data, state FROM downloading_documents ORDER BY date DESC");
                 while (cursor2.next()) {
                     NativeByteBuffer data = cursor2.byteBufferValue(0);

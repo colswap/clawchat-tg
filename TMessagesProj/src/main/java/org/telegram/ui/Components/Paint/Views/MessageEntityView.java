@@ -37,8 +37,13 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.ui.ActionBar.MessageDrawable;
+import org.telegram.ui.ActionBar.ServiceBackground;
+import org.telegram.ui.ActionBar.ServiceType;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.Messages.ChatItemType;
 import org.telegram.ui.Cells.ChatActionCell;
+import org.telegram.ui.Cells.Messages.ChatUniqueGiftActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.BlurringShader;
 import org.telegram.ui.Components.LayoutHelper;
@@ -758,30 +763,32 @@ public class MessageEntityView extends EntityView {
             @NonNull
             @Override
             public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-                if (viewType == 1) {
-                    final ChatActionCell cell = new ChatActionCell(context, false, resourcesProvider) {
-                        public final BlurringShader.StoryBlurDrawer blurDrawer = new BlurringShader.StoryBlurDrawer(blurManager, this, BlurringShader.StoryBlurDrawer.BLUR_TYPE_ACTION_BACKGROUND);
-                        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG); {
-                            textPaint.setTypeface(AndroidUtilities.bold());
-                            textPaint.setTextSize(AndroidUtilities.dp(Math.max(16, SharedConfig.fontSize) - 2));
-                            textPaint.setColor(0xffffffff);
-                        }
-
+                final ChatItemType type = ChatItemType.of(viewType);
+                if (type.isAction()) {
+                    final ChatActionCell cell = ChatActionCell.create(context, type, false, resourcesProvider);
+                    final BlurringShader.StoryBlurDrawer blurDrawer = new BlurringShader.StoryBlurDrawer(blurManager, cell, BlurringShader.StoryBlurDrawer.BLUR_TYPE_ACTION_BACKGROUND);
+                    final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                    textPaint.setTypeface(AndroidUtilities.bold());
+                    textPaint.setTextSize(AndroidUtilities.dp(Math.max(16, SharedConfig.fontSize) - 2));
+                    textPaint.setColor(0xffffffff);
+                    cell.setPaintsOverride(new ChatActionCell.PaintsOverride() {
                         @Override
-                        protected Paint getThemedPaint(String paintKey) {
+                        public Paint getThemedPaint(@NonNull String paintKey) {
                             if (Theme.key_paint_chatActionText.equals(paintKey) || Theme.key_paint_chatActionText2.equals(paintKey)) {
                                 return textPaint;
                             }
-                            if (Theme.key_paint_chatActionBackground.equals(paintKey)) {
-                                usesBackgroundPaint = true;
-                                Paint paint = blurDrawer.adapt(isDark).getPaint(1f);
-                                if (paint != null) {
-                                    return paint;
-                                }
-                            }
-                            return super.getThemedPaint(paintKey);
+                            return null;
                         }
-                    };
+
+                        @Override
+                        public Paint getServicePaint(@NonNull ServiceType type, float alpha) {
+                            if (type == ServiceType.ACTION) {
+                                usesBackgroundPaint = true;
+                                return blurDrawer.adapt(isDark).getPaint(alpha);
+                            }
+                            return null;
+                        }
+                    });
                     return new RecyclerListView.Holder(cell);
                 }
                 ChatMessageCell cell = new ChatMessageCell(context, UserConfig.selectedAccount, false, null, resourcesProvider) {
@@ -804,15 +811,15 @@ public class MessageEntityView extends EntityView {
                     }
 
                     @Override
-                    public Paint getThemedPaint(String paintKey) {
-                        if (Theme.key_paint_chatActionBackground.equals(paintKey)) {
+                    public Paint getServicePaint(ServiceType type, float alpha) {
+                        if (type == ServiceType.ACTION) {
                             usesBackgroundPaint = true;
-                            Paint paint = blurDrawer.getPaint(1f);
+                            final Paint paint = blurDrawer.getPaint(alpha);
                             if (paint != null) {
                                 return paint;
                             }
                         }
-                        return super.getThemedPaint(paintKey);
+                        return super.getServicePaint(type, alpha);
                     }
 
                     private final float[] radii = new float[8];
@@ -885,7 +892,7 @@ public class MessageEntityView extends EntityView {
             public int getItemViewType(int position) {
                 position = messageObjects.size() - 1 - position;
                 MessageObject message = messageObjects.get(position);
-                return message.contentType;
+                return ChatItemType.of(message).viewType();
             }
 
             @Override
@@ -1044,7 +1051,7 @@ public class MessageEntityView extends EntityView {
             } else if (child instanceof ChatActionCell) {
                 ChatActionCell cell = (ChatActionCell) child;
                 float cleft, ctop, cright, cbottom;
-                if (cell.starGiftLayout.has()) {
+                if (cell instanceof ChatUniqueGiftActionCell && ((ChatUniqueGiftActionCell) cell).hasStarGiftLayout()) {
                     cleft = container.getX() + cell.getX() + cell.getBoundsLeft();
                     cright = container.getX() + cell.getX() + cell.getBoundsRight();
                     ctop = container.getY() + cell.getY();
@@ -1107,7 +1114,7 @@ public class MessageEntityView extends EntityView {
         setMeasuredDimension(container.getMeasuredWidth(), container.getMeasuredHeight());
         updatePosition();
         if (firstMeasure) {
-            final boolean isAction = messageObjects != null && messageObjects.size() == 1 && messageObjects.get(0).contentType == 1;
+            final boolean isAction = messageObjects != null && messageObjects.size() == 1 && messageObjects.get(0).contentType == ChatItemType.ACTION;
 
             final int maxWidth = MeasureSpec.getSize(widthMeasureSpec) - dp(isAction ? 0 : 22 * 2);
             final int maxHeight = MeasureSpec.getSize(heightMeasureSpec) - dp(isAction ? 0 : 96 * 2);
@@ -1252,16 +1259,16 @@ public class MessageEntityView extends EntityView {
         public final TextPaint chat_actionTextPaint = new TextPaint();
         public final TextPaint chat_actionTextPaint2 = new TextPaint();
         public final TextPaint chat_botButtonPaint = new TextPaint();
-
-        public final Paint chat_actionBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        public final Paint chat_actionBackgroundSelectedPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        public final Paint chat_actionBackgroundGradientDarkenPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        /** Plain fills: the story's wallpaper is not the chat's, and actions fill with the blur of the story. */
+        private final ServiceBackground serviceBackground = new ServiceBackground();
         {
+            for (ServiceType type : ServiceType.values()) {
+                serviceBackground.setColor(type, 0xFF000000);
+            }
             chat_actionTextPaint.setTextSize(AndroidUtilities.dp(Math.max(16, SharedConfig.fontSize) - 2));
             chat_actionTextPaint2.setTextSize(AndroidUtilities.dp(Math.max(16, SharedConfig.fontSize) - 2));
             chat_botButtonPaint.setTextSize(AndroidUtilities.dp(15));
             chat_botButtonPaint.setTypeface(AndroidUtilities.bold());
-            chat_actionBackgroundGradientDarkenPaint.setColor(0x15000000);
         }
 
         @Override
@@ -1270,10 +1277,13 @@ public class MessageEntityView extends EntityView {
         }
 
         @Override
+        public ServiceBackground getServiceBackground() {
+            return serviceBackground;
+        }
+
+        @Override
         public Paint getPaint(String paintKey) {
             switch (paintKey) {
-                case Theme.key_paint_chatActionBackgroundSelected: return chat_actionBackgroundSelectedPaint;
-                case Theme.key_paint_chatActionBackgroundDarken: return chat_actionBackgroundGradientDarkenPaint;
                 case Theme.key_paint_chatActionText: return chat_actionTextPaint;
                 case Theme.key_paint_chatActionText2: return chat_actionTextPaint2;
                 case Theme.key_paint_chatBotButton: return chat_botButtonPaint;
@@ -1285,51 +1295,51 @@ public class MessageEntityView extends EntityView {
         public Drawable getDrawable(String drawableKey) {
             if (drawableKey.equals(Theme.key_drawable_msgIn)) {
                 if (msgInDrawable == null) {
-                    msgInDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, false, false, resourcesProvider);
+                    msgInDrawable = new MessageDrawable(MessageDrawable.TYPE_TEXT, false, false, resourcesProvider);
                 }
                 return msgInDrawable;
             }
             if (drawableKey.equals(Theme.key_drawable_msgInSelected)) {
                 if (msgInDrawableSelected == null) {
-                    msgInDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, false, true, resourcesProvider);
+                    msgInDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_TEXT, false, true, resourcesProvider);
                 }
                 return msgInDrawableSelected;
             }
             if (drawableKey.equals(Theme.key_drawable_msgOut)) {
                 if (msgOutDrawable == null) {
-                    msgOutDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, false, resourcesProvider);
+                    msgOutDrawable = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, false, resourcesProvider);
                 }
                 return msgOutDrawable;
             }
             if (drawableKey.equals(Theme.key_drawable_msgOutSelected)) {
                 if (msgOutDrawableSelected == null) {
-                    msgOutDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, true, resourcesProvider);
+                    msgOutDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, true, resourcesProvider);
                 }
                 return msgOutDrawableSelected;
             }
 
             if (drawableKey.equals(Theme.key_drawable_msgInMedia)) {
                 if (msgMediaInDrawable == null) {
-                    msgMediaInDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_MEDIA, false, false, resourcesProvider);
+                    msgMediaInDrawable = new MessageDrawable(MessageDrawable.TYPE_MEDIA, false, false, resourcesProvider);
                 }
                 msgMediaInDrawable.invalidateSelf();
                 return msgMediaInDrawable;
             }
             if (drawableKey.equals(Theme.key_drawable_msgInMediaSelected)) {
                 if (msgMediaInDrawableSelected == null) {
-                    msgMediaInDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_MEDIA, false, true, resourcesProvider);
+                    msgMediaInDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_MEDIA, false, true, resourcesProvider);
                 }
                 return msgMediaInDrawableSelected;
             }
             if (drawableKey.equals(Theme.key_drawable_msgOutMedia)) {
                 if (msgMediaOutDrawable == null) {
-                    msgMediaOutDrawable = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_MEDIA, true, false, resourcesProvider);
+                    msgMediaOutDrawable = new MessageDrawable(MessageDrawable.TYPE_MEDIA, true, false, resourcesProvider);
                 }
                 return msgMediaOutDrawable;
             }
             if (drawableKey.equals(Theme.key_drawable_msgOutMediaSelected)) {
                 if (msgMediaOutDrawableSelected == null) {
-                    msgMediaOutDrawableSelected = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_MEDIA, true, true, resourcesProvider);
+                    msgMediaOutDrawableSelected = new MessageDrawable(MessageDrawable.TYPE_MEDIA, true, true, resourcesProvider);
                 }
                 return msgMediaOutDrawableSelected;
             }
@@ -1342,10 +1352,10 @@ public class MessageEntityView extends EntityView {
             return isDark;
         }
     };
-    private Theme.MessageDrawable msgInDrawable, msgInDrawableSelected;
-    private Theme.MessageDrawable msgOutDrawable, msgOutDrawableSelected;
-    private Theme.MessageDrawable msgMediaInDrawable, msgMediaInDrawableSelected;
-    private Theme.MessageDrawable msgMediaOutDrawable, msgMediaOutDrawableSelected;
+    private MessageDrawable msgInDrawable, msgInDrawableSelected;
+    private MessageDrawable msgOutDrawable, msgOutDrawableSelected;
+    private MessageDrawable msgMediaInDrawable, msgMediaInDrawableSelected;
+    private MessageDrawable msgMediaOutDrawable, msgMediaOutDrawableSelected;
 
     public void setupTheme(StoryEntry entry) {
         if (entry == null) {
@@ -1418,6 +1428,9 @@ public class MessageEntityView extends EntityView {
         newmsg.message = msg.message;
         newmsg.media = msg.media;
         newmsg.flags = msg.flags;
+        newmsg.flags2 = msg.flags2;
+        newmsg.rich_message = msg.rich_message;
+        newmsg.translatedRichMessage = msg.translatedRichMessage;
         newmsg.mentioned = msg.mentioned;
         newmsg.media_unread = msg.media_unread;
         newmsg.out = msg.out;

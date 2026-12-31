@@ -1,6 +1,7 @@
 package org.telegram.ui;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getCurrencyExpDivider;
 import static org.telegram.messenger.LocaleController.getString;
 
 import android.animation.Animator;
@@ -47,6 +48,9 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.graphics.ColorUtils;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -59,6 +63,7 @@ import org.telegram.PhoneFormat.PhoneFormat;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.BuildVars;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MediaDataController;
@@ -71,12 +76,13 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
 import org.telegram.tgnet.tl.TL_stars;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.EdgeToEdgeSupportMode;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Business.AwayMessagesActivity;
 import org.telegram.ui.Business.BusinessChatbotController;
@@ -128,10 +134,9 @@ import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawableSource;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSource;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
+import org.telegram.utils.glass.source.GlassSource;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Stories.recorder.HintView2;
@@ -258,6 +263,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     PremiumGradient.PremiumGradientTools gradientTools = new PremiumGradient.PremiumGradientTools(Theme.key_premiumGradientBackground1, Theme.key_premiumGradientBackground2, Theme.key_premiumGradientBackground3, Theme.key_premiumGradientBackground4);
     PremiumGradient.PremiumGradientTools tiersGradientTools;
 
+    private Insets insets = Insets.NONE;
     private boolean forcePremium;
     float progressToFull;
 
@@ -468,16 +474,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         whiteBackground = !Theme.isCurrentThemeDark() && type == FEATURES_BUSINESS;
         this.source = source;
 
-        iBlur3Source = new BlurredBackgroundSource() {
-            @Override
-            public BlurredBackgroundDrawable createDrawable() {
-                return new BlurredBackgroundDrawableSource(this);
-            }
-
+        iBlur3Source = new GlassSource() {
             private final Paint p = new Paint();
 
             @Override
-            public void draw(Canvas canvas, float left, float top, float right, float bottom) {
+            public void draw(@NonNull Canvas canvas, float left, float top, float right, float bottom) {
                 if (whiteBackground) {
                     p.setColor(getThemedColor(Theme.key_windowBackgroundGray));
                     canvas.drawRect(left, top, right, bottom, p);
@@ -489,7 +490,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         };
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor(true, true);
-            iBlur3SourceGlassFrosted = new BlurredBackgroundSourceRenderNode(null);
+            iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
             iBlur3SourceGlassFrosted.setScrollableNoiseSuppressor(scrollableViewNoiseSuppressor, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
             iBlur3SourceGlassFrosted.setUnderSource(iBlur3Source);
             iBlur3Factory = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlassFrosted);
@@ -555,7 +556,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             // preload
             QuickRepliesController.getInstance(currentAccount).load();
             if (getUserConfig().isPremium()) {
-                TLRPC.InputStickerSet inputStickerSet = new TLRPC.TL_inputStickerSetShortName();
+                TLGen_InputStickerSet inputStickerSet = new TLGen_InputStickerSet_inputStickerSetShortName();
                 inputStickerSet.short_name = "RestrictedEmoji";
                 MediaDataController.getInstance(currentAccount).getStickerSet(inputStickerSet, false);
                 BusinessChatbotController.getInstance(currentAccount).load(null);
@@ -578,7 +579,6 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             int lastSize;
             boolean iconInterceptedTouch;
             boolean listInterceptedTouch;
-            boolean ignoreLayout;
 
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
@@ -620,11 +620,6 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 statusBarHeight = AndroidUtilities.statusBarHeight;
                 backgroundView.measure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
                 particlesView.getLayoutParams().height = backgroundView.getMeasuredHeight();
-                if (buttonContainer != null) {
-                    ignoreLayout = true;
-                    buttonContainer.setPadding(0, dp(14), 0, AndroidUtilities.navigationBarHeight);
-                    ignoreLayout = false;
-                }
 
                 int buttonHeight = (buttonContainer == null || buttonContainer.getVisibility() == View.GONE ? 0 : dp(68));
                 layoutManager.setAdditionalHeight(buttonHeight + statusBarHeight - dp(16));
@@ -634,14 +629,6 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 if (lastSize != size) {
                     updateBackgroundImage();
                 }
-            }
-
-            @Override
-            public void requestLayout() {
-                if (ignoreLayout) {
-                    return;
-                }
-                super.requestLayout();
             }
 
             @Override
@@ -756,8 +743,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 super.dispatchDraw(canvas);
 
                 if (buttonContainer.getVisibility() != VISIBLE) {
-                    navbarProtectionDrawable.setFadeHeight(AndroidUtilities.navigationBarHeight, false);
-                    navbarProtectionDrawable.setBounds(0, getHeight() - AndroidUtilities.navigationBarHeight, getWidth(), getHeight());
+                    navbarProtectionDrawable.setFadeHeight(insets.bottom, false);
+                    navbarProtectionDrawable.setBounds(0, getHeight() - insets.bottom, getWidth(), getHeight());
                     navbarProtectionDrawable.draw(canvas);
                 }
 
@@ -779,9 +766,9 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         });
         listView.addEdgeEffectListener(() -> listView.postOnAnimation(this::blur3_InvalidateBlur));
         listView.setCaptureSectionsDecoratorAllowed(true);
+        listView.setLegacySections(true);
         listView.setSections(true);
         listView.setClipToPadding(false);
-        listView.setPadding(0, AndroidUtilities.statusBarHeight + ActionBar.getCurrentActionBarHeight(), 0, dp(48) + AndroidUtilities.navigationBarHeight);
         listView.setLayoutManager(layoutManager = new FillLastLinearLayoutManager(context, dp(68) + statusBarHeight - dp(16), listView));
         layoutManager.setFixedLastItemHeight();
 
@@ -854,19 +841,19 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 return;
             }
             if (position == showAdsRow) {
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
                 if (userFull == null) return;
 
                 TextCell cell = (TextCell) view;
                 cell.setChecked(!cell.isChecked());
                 userFull.sponsored_enabled = cell.isChecked();
 
-                TL_account.toggleSponsoredMessages req = new TL_account.toggleSponsoredMessages();
+                TLMethod_account_toggleSponsoredMessages req = new TLMethod_account_toggleSponsoredMessages();
                 req.enabled = userFull.sponsored_enabled;
                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                     if (err != null) {
                         BulletinFactory.showError(err);
-                    } else if (!(res instanceof TLRPC.TL_boolTrue)) {
+                    } else if (!TLGen_Bool.boolTrue.is(res)) {
                         BulletinFactory.of(PremiumPreviewFragment.this).createErrorBulletin(getString(R.string.UnknownError)).show();
                     }
                 }));
@@ -936,14 +923,14 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         updateButtonText(false);
         buttonContainer = new FrameLayout(context);
 
-        buttonContainerInternal.setPadding(dp(12), dp(12), dp(12), dp(12));
+        buttonContainerInternal.setPadding(dp(8), dp(8), dp(8), dp(8));
         buttonContainerInternal.addView(premiumButtonView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         buttonContainerInternal.setBackground(iBlur3Factory.create(buttonContainerInternal)
             .setColorProvider(BlurredBackgroundProviderImpl.premiumButton(resourceProvider))
             .setRadius(dp(28))
-            .setPadding(dp(8)));
+            .setPadding(dp(5)));
         ScaleStateListAnimator.apply(buttonContainerInternal, 0.02f, 1.5f);
-        buttonContainer.addView(buttonContainerInternal, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48 + 12 + 12, Gravity.BOTTOM, 4, 0, 4, 0));
+        buttonContainer.addView(buttonContainerInternal, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48 + 8 + 8, Gravity.BOTTOM, 4, 0, 4, 0));
 
         BlurredBackgroundWithFadeDrawable fade = new BlurredBackgroundWithFadeDrawable(iBlur3Factory.create(buttonContainer));
         fade.setFadeHeight(dp(40), false);
@@ -985,6 +972,9 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         MediaDataController.getInstance(currentAccount).preloadPremiumPreviewStickers();
 
         sentShowScreenStat(source);
+
+        ViewCompat.setOnApplyWindowInsetsListener(fragmentView, this::onApplyWindowInsets);
+
         return fragmentView;
     }
 
@@ -1001,7 +991,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         MessagesController messagesController = MessagesController.getInstance(currentAccount);
 
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_LIMITS, R.drawable.msg_premium_limits, getString(R.string.PremiumPreviewLimits), LocaleController.formatString(R.string.PremiumPreviewLimitsDescription,
-                messagesController.channelsLimitPremium, messagesController.dialogFiltersLimitPremium, messagesController.dialogFiltersPinnedLimitPremium, messagesController.publicLinksLimitPremium, 4)));
+                messagesController.config.channelsLimitPremium.get(), messagesController.config.dialogFiltersLimitPremium.get(), messagesController.config.dialogFiltersPinnedLimitPremium.get(), messagesController.config.publicLinksLimitPremium.get(), 4)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_STORIES, R.drawable.msg_filled_stories, getString(R.string.PremiumPreviewStories), LocaleController.formatString(R.string.PremiumPreviewStoriesDescription)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_UPLOAD_LIMIT, R.drawable.msg_premium_uploads, getString(R.string.PremiumPreviewUploads), getString(R.string.PremiumPreviewUploadsDescription)));
         premiumFeatures.add(new PremiumFeatureData(PREMIUM_FEATURE_DOWNLOAD_SPEED, R.drawable.msg_premium_speed, getString(R.string.PremiumPreviewDownloadSpeed), getString(R.string.PremiumPreviewDownloadSpeedDescription)));
@@ -1089,15 +1079,34 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         spannableStringBuilder.setSpan(span, spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
         return spannableStringBuilder;
     }
+    public static CharSequence applyNewSpanTimed(CharSequence str, int since) {
+        if (ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime() - since > 4 * 7 * 24 * 60 * 60)
+            return str;
+        SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(str);
+        spannableStringBuilder.append("  d");
+        FilterCreateActivity.NewSpan span = new FilterCreateActivity.NewSpan(false, -1);
+        span.setColor(Theme.getColor(Theme.key_premiumGradient1));
+        spannableStringBuilder.setSpan(span, spannableStringBuilder.length() - 1, spannableStringBuilder.length(), 0);
+        return spannableStringBuilder;
+    }
+
+    private Object whiteBackgroundBitmapFor;
+    private int whiteBackgroundBitmapColor;
 
     private void updateBackgroundImage() {
         if (contentView.getMeasuredWidth() == 0 || contentView.getMeasuredHeight() == 0 || backgroundView == null || backgroundView.imageView == null) {
             return;
         }
         if (whiteBackground) {
+            final int color = ColorUtils.blendARGB(getThemedColor(Theme.key_premiumGradient2), getThemedColor(Theme.key_dialogBackground), 0.5f);
+            if (whiteBackgroundBitmapFor == backgroundView.imageView && whiteBackgroundBitmapColor == color) {
+                return; // same solid color already set: no new bitmap per theme frame
+            }
+            whiteBackgroundBitmapFor = backgroundView.imageView;
+            whiteBackgroundBitmapColor = color;
             Bitmap bitmap = Bitmap.createBitmap(50, 50, Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(bitmap);
-            canvas.drawColor(ColorUtils.blendARGB(getThemedColor(Theme.key_premiumGradient2), getThemedColor(Theme.key_dialogBackground), 0.5f));
+            canvas.drawColor(color);
             backgroundView.imageView.setBackgroundBitmap(bitmap);
         } else {
             gradientTools.gradientMatrix(0, 0, contentView.getMeasuredWidth(), contentView.getMeasuredHeight(), 0, 0);
@@ -1144,7 +1153,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             forcePremium = true;
             TLRPC.TL_help_premiumPromo promo = MediaDataController.getInstance(account).getPremiumPromo();
             if (promo != null) {
-                for (TLRPC.TL_premiumSubscriptionOption option : promo.period_options) {
+                for (TLGen_PremiumSubscriptionOption option : promo.period_options) {
                     if (option.months == 1) {
                         tier = new SubscriptionTier(option);
                     } else if (option.months == 12) {
@@ -1164,11 +1173,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 final LaunchActivity launchActivity = (LaunchActivity) activity;
                 if (selectedTier == null || selectedTier.subscriptionOption == null || selectedTier.subscriptionOption.bot_url == null) {
                     final MessagesController messagesController = MessagesController.getInstance(account);
-                    if (!TextUtils.isEmpty(messagesController.premiumBotUsername)) {
+                    if (!TextUtils.isEmpty(messagesController.config.premiumBotUsername.get())) {
                         launchActivity.setNavigateToPremiumBot(true);
-                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + messagesController.premiumBotUsername + "?start=" + source)), (Browser.Progress) null);
-                    } else if (!TextUtils.isEmpty(messagesController.premiumInvoiceSlug)) {
-                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$" + messagesController.premiumInvoiceSlug)), (Browser.Progress) null);
+                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/" + messagesController.config.premiumBotUsername.get() + "?start=" + source)), (Browser.Progress) null);
+                    } else if (!TextUtils.isEmpty(messagesController.config.premiumInvoiceSlug.get())) {
+                        launchActivity.onNewIntent(new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/$" + messagesController.config.premiumInvoiceSlug.get())), (Browser.Progress) null);
                     }
                 } else {
                     final Uri uri = Uri.parse(selectedTier.subscriptionOption.bot_url);
@@ -1236,18 +1245,18 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 if (list != null && !list.isEmpty() && !UserConfig.getInstance(account).isPremium()) {
                     for (Purchase purchase : list) {
                         if (purchase.getProducts().contains(BillingController.PREMIUM_PRODUCT_ID)) {
-                            TLRPC.TL_payments_assignPlayMarketTransaction req = new TLRPC.TL_payments_assignPlayMarketTransaction();
-                            req.receipt = new TLRPC.TL_dataJSON();
+                            TLMethod_payments_assignPlayMarketTransaction req = new TLMethod_payments_assignPlayMarketTransaction();
+                            req.receipt = new TLGen_DataJSON();
                             req.receipt.data = purchase.getOriginalJson();
-                            TLRPC.TL_inputStorePaymentPremiumSubscription purpose = new TLRPC.TL_inputStorePaymentPremiumSubscription();
+                            TLGen_InputStorePaymentPurpose_inputStorePaymentPremiumSubscription purpose = new TLGen_InputStorePaymentPurpose_inputStorePaymentPremiumSubscription();
                             purpose.restore = true;
                             if (updateParams != null) {
                                 purpose.upgrade = true;
                             }
                             req.purpose = purpose;
                             ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-                                if (response instanceof TLRPC.Updates) {
-                                    MessagesController.getInstance(account).processUpdates((TLRPC.Updates) response, false);
+                                if (response instanceof TLGen_Updates) {
+                                    MessagesController.getInstance(account).processUpdates((TLGen_Updates) response, false);
 
                                     AndroidUtilities.runOnUIThread(onSuccess);
                                 } else if (error != null) {
@@ -1266,15 +1275,15 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                     }
                 });
 
-                TLRPC.TL_payments_canPurchaseStore req = new TLRPC.TL_payments_canPurchaseStore();
-                TLRPC.TL_inputStorePaymentPremiumSubscription purpose = new TLRPC.TL_inputStorePaymentPremiumSubscription();
+                TLMethod_payments_canPurchaseStore req = new TLMethod_payments_canPurchaseStore();
+                TLGen_InputStorePaymentPurpose_inputStorePaymentPremiumSubscription purpose = new TLGen_InputStorePaymentPurpose_inputStorePaymentPremiumSubscription();
                 if (updateParams != null) {
                     purpose.upgrade = true;
                 }
                 req.purpose = purpose;
                 ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
                     AndroidUtilities.runOnUIThread(() -> {
-                        if (response instanceof TLRPC.TL_boolTrue) {
+                        if (TLGen_Bool.boolTrue.is(response)) {
                             final Activity activity = fragment != null ? fragment.getParentActivity() : AndroidUtilities.getActivity();
                             BillingController.getInstance().launchBillingFlow(activity, fragment.getAccountInstance(), purpose, Collections.singletonList(
                                     BillingFlowParams.ProductDetailsParams.newBuilder()
@@ -1301,8 +1310,8 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             if (BuildVars.useInvoiceBilling()) {
                 TLRPC.TL_help_premiumPromo premiumPromo = MediaDataController.getInstance(currentAccount).getPremiumPromo();
                 if (premiumPromo != null) {
-                    TLRPC.TL_premiumSubscriptionOption selectedOption = null;
-                    for (TLRPC.TL_premiumSubscriptionOption option : premiumPromo.period_options) {
+                    TLGen_PremiumSubscriptionOption selectedOption = null;
+                    for (TLGen_PremiumSubscriptionOption option : premiumPromo.period_options) {
                         if (option.months == 12) {
                             selectedOption = option;
                             break;
@@ -1317,7 +1326,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
                     final String price;
                     if (selectedOption.months == 12) {
-                        if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                        if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                             price = BillingController.getInstance().formatCurrency(selectedOption.amount / 12, selectedOption.currency);
                         } else {
                             stringResId = R.string.SubscribeToPremiumPerYear;
@@ -1342,7 +1351,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                         if (phase.getBillingPeriod().equals("P1M")) { // Once per month
                             price = phase.getFormattedPrice();
                         } else if (phase.getBillingPeriod().equals("P1Y")) { // Once per year
-                            if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                            if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                                 price = BillingController.getInstance().formatCurrency(phase.getPriceAmountMicros() / 12L, phase.getPriceCurrencyCode(), 6);
                             } else {
                                 stringResId = R.string.SubscribeToPremiumPerYear;
@@ -1372,7 +1381,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                 resId = isYearTier ? R.string.UpgradePremiumPerYear : R.string.UpgradePremiumPerMonth;
             } else {
                 if (isYearTier) {
-                    if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                    if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                         resId = R.string.SubscribeToPremium;
                         price = tier.getFormattedPricePerMonth();
                     } else {
@@ -1380,7 +1389,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                         price = tier.getFormattedPrice();
                     }
                 } else if (isManyYearsTier) {
-                    if (MessagesController.getInstance(currentAccount).showAnnualPerMonth) {
+                    if (MessagesController.getInstance(currentAccount).config.showAnnualPerMonth.get()) {
                         resId = R.string.SubscribeToPremium;
                         price = tier.getFormattedPricePerMonth();
                     } else {
@@ -1465,9 +1474,9 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         if (getMessagesController().premiumFeaturesBlocked()) {
             return false;
         }
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.billingProductDetailsUpdated);
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
-        getNotificationCenter().addObserver(this, NotificationCenter.premiumPromoUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.billingProductDetailsUpdated);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.premiumPromoUpdated);
 
         if (getMediaDataController().getPremiumPromo() != null) {
             for (TLRPC.Document document : getMediaDataController().getPremiumPromo().videos) {
@@ -1683,7 +1692,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             } else if (position == showAdsHeaderRow) {
                 ((HeaderCell) holder.itemView).setText(getString(R.string.ShowAdsTitle));
             } else if (position == showAdsRow) {
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
                 ((TextCell) holder.itemView).setTextAndCheck(getString(R.string.ShowAds), userFull == null || userFull.sponsored_enabled, false);
             }
         }
@@ -1765,7 +1774,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                     LinearLayout linearLayout = new GLIconSettingsView(context, imageView.mRenderer);
                     scrollView.addView(linearLayout);
                     settingsView.addView(scrollView);
-                    settingsView.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground));
+                    ThemeBind.backgroundColor(settingsView, Theme.key_dialogBackground);
                     contentView.addView(settingsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.BOTTOM));
                     ((MarginLayoutParams) settingsView.getLayoutParams()).topMargin = currentYOffset;
 
@@ -1802,6 +1811,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
                     path.rewind();
                     AndroidUtilities.rectTmp.set(0, 0, getWidth(), getHeight());
                     path.addRoundRect(AndroidUtilities.rectTmp, dp(16), dp(16), Path.Direction.CW);
+                    paint.setColor(Theme.getColor(Theme.key_dialogBackground));
                     c.drawPath(path, paint);
                     c.save();
                     c.clipPath(path);
@@ -1977,7 +1987,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
             currentSubscriptionTier = null;
             long pricePerYearMax = 0;
             if (getMediaDataController().getPremiumPromo() != null) {
-                for (TLRPC.TL_premiumSubscriptionOption option : getMediaDataController().getPremiumPromo().period_options) {
+                for (TLGen_PremiumSubscriptionOption option : getMediaDataController().getPremiumPromo().period_options) {
                     if (getUserConfig().isPremium() && !option.can_purchase_upgrade && !option.current) {
                         continue;
                     }
@@ -2174,7 +2184,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         Bulletin.addDelegate(this, new Bulletin.Delegate() {
             @Override
             public int getBottomOffset(int tag) {
-                return AndroidUtilities.navigationBarHeight;
+                return insets.bottom;
             }
         });
     }
@@ -2205,13 +2215,23 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         );
     }
 
+    private int appliedItemsColor;
+
     private void updateColors() {
         if (backgroundView == null || actionBar == null) {
             return;
         }
-        actionBar.setItemsColor(Theme.getColor(whiteBackground ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_premiumGradientBackgroundOverlay), true);
-        actionBar.setItemsColor(Theme.getColor(whiteBackground ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_premiumGradientBackgroundOverlay), false);
-        actionBar.setItemsBackgroundColor(ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_premiumGradientBackgroundOverlay), 60), false);
+        // also runs on every theme frame (onThemeColorsChanged): these create drawables / filters, only when changed
+        final int itemsColor = Theme.getColor(whiteBackground ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_premiumGradientBackgroundOverlay);
+        if (itemsColor != appliedItemsColor) {
+            appliedItemsColor = itemsColor;
+            actionBar.setItemsColor(itemsColor, true);
+            actionBar.setItemsColor(itemsColor, false);
+        }
+        final int itemsBackgroundColor = ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_premiumGradientBackgroundOverlay), 60);
+        if (actionBar.itemsBackgroundColor != itemsBackgroundColor) {
+            actionBar.setItemsBackgroundColor(itemsBackgroundColor, false);
+        }
         particlesView.drawable.updateColors();
         if (backgroundView != null) {
             backgroundView.titleView.setTextColor(Theme.getColor(whiteBackground ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_premiumGradientBackgroundOverlay));
@@ -2282,21 +2302,21 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
     public static void sentShowScreenStat(String source) {
         ConnectionsManager connectionsManager = ConnectionsManager.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = connectionsManager.getCurrentTime();
         event.type = "premium.promo_screen_show";
-        TLRPC.TL_jsonObject data = new TLRPC.TL_jsonObject();
+        TLGen_JSONValue_jsonObject data = new TLGen_JSONValue_jsonObject();
         event.data = data;
 
-        TLRPC.TL_jsonObjectValue sourceObj = new TLRPC.TL_jsonObjectValue();
-        TLRPC.JSONValue sourceVal;
+        TLGen_JSONObjectValue sourceObj = new TLGen_JSONObjectValue();
+        TLGen_JSONValue sourceVal;
         if (source != null) {
-            TLRPC.TL_jsonString jsonString = new TLRPC.TL_jsonString();
+            TLGen_JSONValue_jsonString jsonString = new TLGen_JSONValue_jsonString();
             jsonString.value = source;
             sourceVal = jsonString;
         } else {
-            sourceVal = new TLRPC.TL_jsonNull();
+            sourceVal = new TLGen_JSONValue_jsonNull();
         }
 
         sourceObj.key = "source";
@@ -2311,11 +2331,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentPremiumButtonClick() {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
         event.type = "premium.promo_screen_accept";
-        event.data = new TLRPC.TL_jsonNull();
+        event.data = new TLGen_JSONValue_jsonNull();
         req.events.add(event);
 
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
@@ -2324,11 +2344,11 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentPremiumBuyCanceled() {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
         event.type = "premium.promo_screen_fail";
-        event.data = new TLRPC.TL_jsonNull();
+        event.data = new TLGen_JSONValue_jsonNull();
         req.events.add(event);
 
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
@@ -2337,20 +2357,20 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public static void sentShowFeaturePreview(int currentAccount, int type) {
-        TLRPC.TL_help_saveAppLog req = new TLRPC.TL_help_saveAppLog();
-        TLRPC.TL_inputAppEvent event = new TLRPC.TL_inputAppEvent();
+        TLMethod_help_saveAppLog req = new TLMethod_help_saveAppLog();
+        TLGen_InputAppEvent event = new TLGen_InputAppEvent();
         event.time = ConnectionsManager.getInstance(currentAccount).getCurrentTime();
         event.type = "premium.promo_screen_tap";
-        TLRPC.TL_jsonObject data = new TLRPC.TL_jsonObject();
+        TLGen_JSONValue_jsonObject data = new TLGen_JSONValue_jsonObject();
         event.data = data;
-        TLRPC.TL_jsonObjectValue item = new TLRPC.TL_jsonObjectValue();
+        TLGen_JSONObjectValue item = new TLGen_JSONObjectValue();
         String value = PremiumPreviewFragment.featureTypeToServerString(type);
         if (value != null) {
-            TLRPC.TL_jsonString jsonString = new TLRPC.TL_jsonString();
+            TLGen_JSONValue_jsonString jsonString = new TLGen_JSONValue_jsonString();
             jsonString.value = value;
             item.value = jsonString;
         } else {
-            item.value = new TLRPC.TL_jsonNull();
+            item.value = new TLGen_JSONValue_jsonNull();
         }
         item.key = "item";
         data.value.add(item);
@@ -2362,7 +2382,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     public final static class SubscriptionTier {
-        public final TLRPC.TL_premiumSubscriptionOption subscriptionOption;
+        public final TLGen_PremiumSubscriptionOption subscriptionOption;
         private int discount;
         private long pricePerMonth;
         private long pricePerYear;
@@ -2373,7 +2393,7 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
 
         public int yOffset;
 
-        public SubscriptionTier(TLRPC.TL_premiumSubscriptionOption subscriptionOption) {
+        public SubscriptionTier(TLGen_PremiumSubscriptionOption subscriptionOption) {
             this.subscriptionOption = subscriptionOption;
         }
 
@@ -2574,14 +2594,35 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
     }
 
     @Override
+    public EdgeToEdgeSupportMode getEdgeToEdgeSupportMode() {
+        return EdgeToEdgeSupportMode.FULL;
+    }
+
+    @Override
     public boolean drawEdgeNavigationBar() {
         return false;
     }
 
+    @NonNull
+    private WindowInsetsCompat onApplyWindowInsets(@NonNull View v, @NonNull WindowInsetsCompat insetsCompat) {
+        insets = AndroidUtilities.getDefaultWindowInsets(insetsCompat, false);
+
+        listView.setPadding(0, insets.top, 0, dp(48) + insets.bottom);
+        AndroidUtilities.setViewLayoutMargins(listView, insets.left, 0, insets.right, 0);
+
+        backgroundView.setPadding(insets.left, 0, insets.right, 0);
+        if (buttonContainer != null) {
+            buttonContainer.setPadding(insets.left, dp(14), insets.right, insets.bottom);
+        }
+
+        return WindowInsetsCompat.CONSUMED;
+    }
+
+
     private BlurredBackgroundWithFadeDrawable navbarProtectionDrawable;
     private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlassFrosted;
-    private final @NonNull BlurredBackgroundSource iBlur3Source;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlassFrosted;
+    private final @NonNull GlassSource iBlur3Source;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3Factory;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryBg;
 
@@ -2599,10 +2640,31 @@ public class PremiumPreviewFragment extends BaseFragment implements Notification
         }
 
         final int mainTabBottom = fragmentView.getMeasuredHeight() + dp(48);
-        final int mainTabTop = fragmentView.getMeasuredHeight() - AndroidUtilities.navigationBarHeight - dp(48 + 48 + 24 + 12);
+        final int mainTabTop = fragmentView.getMeasuredHeight() - insets.bottom - dp(48 + 48 + 24 + 12);
         iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
 
         scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, 1);
         scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+    }
+
+    private Drawable lastShadowDrawable;
+    private int lastShadowColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        final int shadowColor = getThemedColor(Theme.key_dialogBackground);
+        if (shadowDrawable != null && (shadowDrawable != lastShadowDrawable || shadowColor != lastShadowColor)) {
+            lastShadowDrawable = shadowDrawable;
+            lastShadowColor = shadowColor;
+            shadowDrawable.setColorFilter(new PorterDuffColorFilter(shadowColor, PorterDuff.Mode.MULTIPLY));
+        }
+        try {
+            if (particlesView != null && particlesView.drawable != null && contentView != null) {
+                updateColors();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 }

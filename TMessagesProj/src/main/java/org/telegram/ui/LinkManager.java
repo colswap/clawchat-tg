@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 
+import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.BirthdayController;
@@ -30,10 +31,7 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
-import org.telegram.tgnet.tl.TL_aicompose;
-import org.telegram.tgnet.tl.TL_phone;
-import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
@@ -41,7 +39,7 @@ import org.telegram.ui.Components.AIEditorAlert;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.CreateBotAlert;
-import org.telegram.ui.Components.Premium.boosts.UserSelectorBottomSheet;
+import org.telegram.ui.Gifts.GiftRecipientSheet;
 import org.telegram.ui.Components.SharedMediaLayout;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Gifts.GiftSheet;
@@ -50,13 +48,30 @@ import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
 import org.telegram.ui.Stories.recorder.StoryRecorder;
 import org.telegram.ui.TON.TONIntroActivity;
+import org.telegram.ui.Wallet.GramWallet;
+import org.telegram.ui.Wallet.GramWalletTonConnect;
+import org.telegram.ui.Wallet.WalletActivity;
+import org.telegram.ui.Wallet.WalletEngine2;
+import org.telegram.ui.Wallet.WalletSendEnterAmount;
+import org.telegram.ui.Wallet.WalletSendSelectSender;
+import org.telegram.ui.bots.BotInvite;
 import org.telegram.ui.bots.ChannelAffiliateProgramsFragment;
 import org.telegram.ui.web.WebBrowserSettings;
+import org.telegram.ui.QrShare.QrShareActivity;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.telegram.ui.Wallet.GramWalletStaking;
+import org.telegram.ui.Wallet.WalletStakeFragment;
+import org.telegram.ui.Wallet.WalletStakingUI;
+import org.telegram.messenger.NotificationCenter;
+import org.telegram.utils.json.SafeJson;
 
 public class LinkManager {
 
@@ -80,6 +95,8 @@ public class LinkManager {
     public boolean handle(Uri uri) {
         if (uri == null) return false;
 
+        FileLog.d("link manager handle " + uri);
+
         final String scheme = uri.getScheme();
 
         if ("tonsite".equalsIgnoreCase(scheme))
@@ -90,6 +107,11 @@ public class LinkManager {
 
         if ("tg".equalsIgnoreCase(scheme))
             return handleTg(uri);
+
+        if ("ton".equalsIgnoreCase(scheme))
+            return handleTon(uri);
+        if ("tc".equalsIgnoreCase(scheme))
+            return handleTc(uri);
 
         return false;
     }
@@ -121,6 +143,12 @@ public class LinkManager {
         final String first = segments.get(0);
         final String second = segments.size() > 1 ? segments.get(1) : null;
 
+        if ("sendgrams".equalsIgnoreCase(first))
+            return handleSendGrams(uri);
+
+        if ("getpremium".equalsIgnoreCase(first))
+            return handleGetPremium(uri.getQueryParameter("ref"));
+
         if ("$".equalsIgnoreCase(first))
             return handleInvoiceSlug(path.substring(1));
         if ("invoice".equalsIgnoreCase(first))
@@ -134,6 +162,10 @@ public class LinkManager {
         if ("newbot".equalsIgnoreCase(first)) {
             if (segments.size() < 2) return true;
             return handleNewBot(second, segments.size() >= 3 ? segments.get(2) : null, uri.getQueryParameter("name"));
+        }
+        if ("botinvite".equalsIgnoreCase(first)) {
+            if (segments.size() < 2) return true;
+            return handleBotInvite(second);
         }
 
         return false;
@@ -154,6 +186,7 @@ public class LinkManager {
     }
 
     private boolean handleTg(Uri uri) {
+        uri = Uri.parse(uri.toString().replaceFirst("(?i)^tg:(//)?sendgrams&", "tg://sendgrams?"));
         uri = normalizeTgUri(uri);
 
         final List<String> _segments = uri.getPathSegments();
@@ -167,8 +200,14 @@ public class LinkManager {
         final String first = segments.get(0);
         final String second = segments.size() > 1 ? segments.get(1) : null;
 
+        if ("sendgrams".equalsIgnoreCase(first))
+            return handleSendGrams(uri);
+
         if ("newbot".equalsIgnoreCase(first))
             return handleNewBot(uri.getQueryParameter("manager"), uri.getQueryParameter("username"), uri.getQueryParameter("name"));
+
+        if ("botinvite".equalsIgnoreCase(first))
+            return handleBotInvite(uri.getQueryParameter("username"));
 
         if ("resolve".equalsIgnoreCase(first))
             return handleTgResolve(uri);
@@ -277,6 +316,9 @@ public class LinkManager {
         final String domain = uri.getQueryParameter("domain");
         final String startapp = uri.getQueryParameter("startapp");
 
+        if ("sendgrams".equalsIgnoreCase(domain))
+            return handleSendGrams(uri);
+
         if ("oauth".equalsIgnoreCase(domain) && !isEmpty(startapp))
             return handleOAuth(uri, startapp);
 
@@ -363,10 +405,10 @@ public class LinkManager {
         }
         if ("login_email".equalsIgnoreCase(first)) { // open_settings = 15;
             init();
-            setRequestId(getConnectionsManager().sendRequest(new TL_account.getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            setRequestId(getConnectionsManager().sendRequest(new TLMethod_account_getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 done();
                 if (response != null) {
-                    final TL_account.Password password = (TL_account.Password) response;
+                    final TLGen_account_Password password = (TLGen_account_Password) response;
                     activity.openEmailSettings(password);
                 }
             }), ConnectionsManager.RequestFlagFailOnServerErrors | ConnectionsManager.RequestFlagWithoutLogin));
@@ -407,15 +449,15 @@ public class LinkManager {
                     @Override
                     protected void onCallUsersSelected(HashSet<Long> users, boolean video) {
                         if (users.size() == 1) {
-                            final TLRPC.User user = getMessagesController().getUser(users.iterator().next());
-                            TLRPC.UserFull userFull = getMessagesController().getUserFull(user.id);
+                            final TLGen_User user = getMessagesController().getUser(users.iterator().next());
+                            TLGen_UserFull userFull = getMessagesController().getUserFull(user.id);
                             if (userFull == null) {
-                                final TLRPC.TL_users_getFullUser req = new TLRPC.TL_users_getFullUser();
+                                final TLMethod_users_getFullUser req = new TLMethod_users_getFullUser();
                                 req.id = getMessagesController().getInputUser(user.id);
                                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                                    TLRPC.UserFull newUserFull = null;
-                                    if (res instanceof TLRPC.TL_users_userFull) {
-                                        final TLRPC.TL_users_userFull r = (TLRPC.TL_users_userFull) res;
+                                    TLGen_UserFull newUserFull = null;
+                                    if (res instanceof TLGen_users_UserFull) {
+                                        final TLGen_users_UserFull r = (TLGen_users_UserFull) res;
                                         getMessagesController().putUsers(r.users, false);
                                         getMessagesController().putChats(r.chats, false);
                                         newUserFull = r.full_user;
@@ -426,16 +468,16 @@ public class LinkManager {
                             }
                             VoIPHelper.startCall(user, video, userFull != null && userFull.video_calls_available, getParentActivity(), userFull, getAccountInstance());
                         } else {
-                            final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
+                            final TLMethod_phone_createConferenceCall req = new TLMethod_phone_createConferenceCall();
                             req.random_id = Utilities.random.nextInt();
                             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                                if (res instanceof TLRPC.Updates) {
-                                    final TLRPC.Updates updates = (TLRPC.Updates) res;
+                                if (res instanceof TLGen_Updates) {
+                                    final TLGen_Updates updates = (TLGen_Updates) res;
                                     MessagesController.getInstance(currentAccount).putUsers(updates.users, false);
                                     MessagesController.getInstance(currentAccount).putChats(updates.chats, false);
 
-                                    TLRPC.GroupCall groupCall = null;
-                                    for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
+                                    TLGen_GroupCall groupCall = null;
+                                    for (TLGen_Update_updateGroupCall u : findUpdatesAndRemove(updates, TLGen_Update_updateGroupCall.class)) {
                                         groupCall = u.call;
                                     }
 
@@ -443,19 +485,19 @@ public class LinkManager {
                                         return;
                                     }
                                     if (groupCall != null) {
-                                        final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
+                                        final TLGen_InputGroupCall_inputGroupCall inputGroupCall = new TLGen_InputGroupCall_inputGroupCall();
                                         inputGroupCall.id = groupCall.id;
                                         inputGroupCall.access_hash = groupCall.access_hash;
                                         VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCall, video, groupCall, users);
                                     }
-                                } else if (res instanceof TL_phone.groupCall) {
-                                    final TL_phone.groupCall r = (TL_phone.groupCall) res;
+                                } else if (res instanceof TLGen_phone_GroupCall) {
+                                    final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
                                     MessagesController.getInstance(currentAccount).putUsers(r.users, false);
                                     MessagesController.getInstance(currentAccount).putChats(r.chats, false);
                                     if (LaunchActivity.instance == null) {
                                         return;
                                     }
-                                    final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
+                                    final TLGen_InputGroupCall_inputGroupCall inputGroupCall = new TLGen_InputGroupCall_inputGroupCall();
                                     inputGroupCall.id = r.call.id;
                                     inputGroupCall.access_hash = r.call.access_hash;
                                     VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCall, video, r.call, users);
@@ -478,7 +520,7 @@ public class LinkManager {
             if ("scan".equalsIgnoreCase(second)) {
                 BaseFragment lastFragment = getLastFragment();
                 if (lastFragment != null) {
-                    QrActivity.openCameraScanActivity(lastFragment);
+                    QrShareActivity.openCameraScanActivity(lastFragment);
                     return true;
                 }
             }
@@ -486,7 +528,7 @@ public class LinkManager {
             if ("share".equalsIgnoreCase(second)) {
                 final Bundle args = new Bundle();
                 args.putLong("user_id", getUserConfig().getClientUserId());
-                presentFragment(new QrActivity(args) {
+                presentFragment(new QrShareActivity(args) {
                     @Override
                     public void onBecomeFullyVisible() {
                         super.onBecomeFullyVisible();
@@ -498,7 +540,7 @@ public class LinkManager {
 
             final Bundle args = new Bundle();
             args.putLong("user_id", getUserConfig().getClientUserId());
-            presentFragment(new QrActivity(args));
+            presentFragment(new QrShareActivity(args));
             return true;
         }
 
@@ -734,10 +776,10 @@ public class LinkManager {
 
             if (!TextUtils.isEmpty(third) && "2sv".equalsIgnoreCase(second)) {
                 init();
-                setRequestId(getConnectionsManager().sendRequest(new TL_account.getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                setRequestId(getConnectionsManager().sendRequest(new TLMethod_account_getPassword(), (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                     done();
                     if (response == null) return;
-                    final TL_account.Password password = (TL_account.Password) response;
+                    final TLGen_account_Password password = (TLGen_account_Password) response;
 
                     if (!TwoStepVerificationActivity.canHandleCurrentPassword(password, false)) {
                         AlertsCreator.showUpdateAppAlert(activity, getString(R.string.UpdateAppAlert), true);
@@ -771,7 +813,7 @@ public class LinkManager {
             }
             if (!TextUtils.isEmpty(third) && "passkey".equalsIgnoreCase(second) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 init();
-                setRequestId(getConnectionsManager().sendRequestTyped(new TL_account.getPasskeys(), AndroidUtilities::runOnUIThread, (passkeys, error) -> {
+                setRequestId(getConnectionsManager().sendRequestTyped(new TLMethod_account_getPasskeys(), AndroidUtilities::runOnUIThread, (passkeys, error) -> {
                     done();
                     if (passkeys == null) return;
 
@@ -851,7 +893,7 @@ public class LinkManager {
                 return true;
             }
 
-            if (!MessagesController.getInstance(currentAccount).autoarchiveAvailable && "archive-and-mute".equalsIgnoreCase(second)) {
+            if (!MessagesController.getInstance(currentAccount).config.autoarchiveAvailable.get() && "archive-and-mute".equalsIgnoreCase(second)) {
                 // TODO ???
                 return true;
             }
@@ -1004,8 +1046,6 @@ public class LinkManager {
                     scrollTo("useProxyRow");
                 if ("add-proxy".equalsIgnoreCase(third))
                     scrollTo("proxyAddRow");
-                if ("use-for-calls".equalsIgnoreCase(third))
-                    scrollTo("callsRow");
 
                 return true;
             }
@@ -1174,7 +1214,7 @@ public class LinkManager {
             }
             if ("gift".equalsIgnoreCase(second)) {
                 StarsController.getInstance(currentAccount).getGiftOptions();
-                UserSelectorBottomSheet.open(UserSelectorBottomSheet.TYPE_STARS, 0, BirthdayController.getInstance(currentAccount).getState());
+                GiftRecipientSheet.openStars(BirthdayController.getInstance(currentAccount).getState());
                 return true;
             }
             if ("earn".equalsIgnoreCase(second)) {
@@ -1209,7 +1249,7 @@ public class LinkManager {
                 return true;
             }
 
-            UserSelectorBottomSheet.open(0, BirthdayController.getInstance(currentAccount).getState());
+            GiftRecipientSheet.open(BirthdayController.getInstance(currentAccount).getState());
             return true;
         }
 
@@ -1234,13 +1274,27 @@ public class LinkManager {
         return true;
     }
 
+    private static final Pattern GET_PREMIUM_REF_PATTERN = Pattern.compile("^[a-z0-9_]{1,32}$");
+
+    private boolean handleGetPremium(String ref) {
+        String source = "tme_getpremium";
+        if (ref != null) {
+            ref = ref.toLowerCase(Locale.ROOT);
+            if (GET_PREMIUM_REF_PATTERN.matcher(ref).matches()) {
+                source += "_" + ref;
+            }
+        }
+        presentFragment(new PremiumPreviewFragment(source));
+        return true;
+    }
+
     private boolean handleInvoiceSlug(String slug) {
         if (TextUtils.isEmpty(slug)) return false;
 
         init();
 
-        final TLRPC.TL_payments_getPaymentForm req = new TLRPC.TL_payments_getPaymentForm();
-        final TLRPC.TL_inputInvoiceSlug invoiceSlug = new TLRPC.TL_inputInvoiceSlug();
+        final TLMethod_payments_getPaymentForm req = new TLMethod_payments_getPaymentForm();
+        final TLGen_InputInvoice_inputInvoiceSlug invoiceSlug = new TLGen_InputInvoice_inputInvoiceSlug();
         invoiceSlug.slug = slug;
         req.invoice = invoiceSlug;
         final int reqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1252,10 +1306,10 @@ public class LinkManager {
                 }
             } else if (!activity.isFinishing()) {
                 PaymentFormActivity paymentFormActivity = null;
-                if (response instanceof TLRPC.TL_payments_paymentFormStars) {
+                if (response instanceof TLGen_payments_PaymentForm_paymentFormStars) {
                     final Runnable callback = activity.navigateToPremiumGiftCallback;
                     activity.navigateToPremiumGiftCallback = null;
-                    StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLRPC.TL_payments_paymentFormStars) response, () -> {
+                    StarsController.getInstance(currentAccount).openPaymentForm(null, invoiceSlug, (TLGen_payments_PaymentForm_paymentFormStars) response, () -> {
                         done();
                     }, status -> {
                         if (callback != null && "paid".equals(status)) {
@@ -1263,12 +1317,12 @@ public class LinkManager {
                         }
                     });
                     return;
-                } else if (response instanceof TLRPC.PaymentForm) {
-                    final TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
+                } else if (response instanceof TLGen_payments_PaymentForm) {
+                    final TLGen_payments_PaymentForm form = (TLGen_payments_PaymentForm) response;
                     MessagesController.getInstance(currentAccount).putUsers(form.users, false);
                     paymentFormActivity = new PaymentFormActivity(form, slug, getLastFragment());
-                } else if (response instanceof TLRPC.PaymentReceipt) {
-                    paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
+                } else if (response instanceof TLGen_payments_PaymentReceipt) {
+                    paymentFormActivity = new PaymentFormActivity((TLGen_payments_PaymentReceipt) response);
                 }
 
                 if (paymentFormActivity != null) {
@@ -1298,7 +1352,7 @@ public class LinkManager {
 
         init();
 
-        final TLRPC.TL_messages_requestUrlAuth req = new TLRPC.TL_messages_requestUrlAuth();
+        final TLMethod_messages_requestUrlAuth req = new TLMethod_messages_requestUrlAuth();
         req.flags |= TLObject.FLAG_2;
         req.url = uri.toString();
 
@@ -1335,7 +1389,7 @@ public class LinkManager {
         if (fragment == null || fragment.getContext() == null) return true;
 
         init();
-        final TLRPC.User[] manager = new TLRPC.User[] { null /* MessagesController.getInstance(currentAccount).getUser(managerUsername) */ };
+        final TLGen_User[] manager = new TLGen_User[] { null /* MessagesController.getInstance(currentAccount).getUser(managerUsername) */ };
         final Runnable open = () -> {
             CreateBotAlert.show(fragment.getContext(), currentAccount, manager[0], peer_type, true, newBot -> {
                 done();
@@ -1382,24 +1436,40 @@ public class LinkManager {
         return true;
     }
 
+    private boolean handleBotInvite(String botUsername) {
+        if (TextUtils.isEmpty(botUsername)) return true;
+
+        init();
+        MessagesController.getInstance(currentAccount).getUserNameResolver().resolve(botUsername, id -> {
+            done();
+            final TLGen_User bot = id == null || id <= 0 ? null : MessagesController.getInstance(currentAccount).getUser(id);
+            if (bot == null || !bot.bot) {
+                getBulletinFactory().createErrorBulletin(LocaleController.getString(R.string.NoUsernameFound)).show();
+                return;
+            }
+            BotInvite.open(LaunchActivity.getSafeLastFragment(), currentAccount, bot);
+        });
+        return true;
+    }
+
     private boolean handleAiStyle(String slug) {
         if (TextUtils.isEmpty(slug)) return false;
-        final TL_aicompose.getTone req = new TL_aicompose.getTone();
-        final TL_aicompose.inputAiComposeToneSlug input = new TL_aicompose.inputAiComposeToneSlug();
+        final TLMethod_aicompose_getTone req = new TLMethod_aicompose_getTone();
+        final TLGen_InputAiComposeTone_inputAiComposeToneSlug input = new TLGen_InputAiComposeTone_inputAiComposeToneSlug();
         input.slug = slug;
         req.tone = input;
         init();
         ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (tones, err) -> {
             done();
 
-            if (tones instanceof TL_aicompose.TL_tones) {
-                final TL_aicompose.TL_tones t = (TL_aicompose.TL_tones) tones;
+            if (tones instanceof TLGen_aicompose_Tones_tones) {
+                final TLGen_aicompose_Tones_tones t = (TLGen_aicompose_Tones_tones) tones;
                 MessagesController.getInstance(currentAccount).putUsers(t.users, false);
 
                 final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
                 if (fragment == null) return;
                 if (t.tones.isEmpty()) return;
-                final TL_aicompose.AiComposeTone tone = t.tones.get(0);
+                final TLGen_AiComposeTone tone = t.tones.get(0);
 
                 new AIEditorAlert.AiStyleAlert(fragment.getContext(), tone, fragment.getResourceProvider())
                     .show();
@@ -1414,6 +1484,366 @@ public class LinkManager {
             }
         });
         return true;
+    }
+
+    /**
+     * tg://sendgrams/stake: the staking intro the first time, the stake screen right away after that. Without a wallet
+     * (or staking) it opens the wallet as a plain sendgrams link does.
+     */
+    private boolean handleStake() {
+        final GramWalletStaking staking = GramWalletStaking.getInstance(currentAccount);
+        if (pendingStake != null) return true;
+        if (!staking.isEnabled()) {
+            final GramWallet wallet = GramWallet.getInstance(currentAccount);
+            if (!getMessagesController().config.walletStaking.get() || wallet.isReady() || wallet.isMissing()) {
+                presentFragment(new WalletActivity());
+                return true;
+            }
+            // a link opened on a cold start comes before the wallet loads
+            waitForStake(wallet::whenReady, () -> presentFragment(new WalletActivity()));
+            return true;
+        }
+        final Runnable openStake = () -> {
+            if (staking.isUpdating()) {
+                getBulletinFactory().createSimpleBulletin(R.raw.error, LocaleController.getString(R.string.WalletStakingUpdating)).show();
+                return;
+            }
+            presentFragment(new WalletStakeFragment(false));
+        };
+        final SharedPreferences prefs = MessagesController.getMainSettings(currentAccount);
+        final BaseFragment fragment = getLastFragment();
+        if (prefs.getBoolean(STAKE_INTRO_SHOWN, false) || fragment == null || fragment.getContext() == null) {
+            openStake.run();
+            return true;
+        }
+        if (staking.getInfo() == null) {
+            // the intro quotes the pool's yearly rate: it shows once the staking info has come, else the stake screen
+            final NotificationCenter nc = NotificationCenter.getInstance(currentAccount);
+            final NotificationCenter.NotificationCenterDelegate[] observer = new NotificationCenter.NotificationCenterDelegate[1];
+            waitForStake(ready -> {
+                observer[0] = (id, account, args) -> {
+                    if (staking.getInfo() == null) return;
+                    nc.removeObserver(observer[0], NotificationCenter.walletStakingUpdate);
+                    ready.run();
+                };
+                nc.addObserver(observer[0], NotificationCenter.walletStakingUpdate);
+                staking.load(false);
+            }, () -> {
+                nc.removeObserver(observer[0], NotificationCenter.walletStakingUpdate);
+                openStake.run();
+            });
+            return true;
+        }
+        prefs.edit().putBoolean(STAKE_INTRO_SHOWN, true).apply();
+        WalletStakingUI.showIntro(fragment.getContext(), currentAccount, fragment.getResourceProvider(), openStake);
+        return true;
+    }
+
+    /**
+     * Shows the progress until {@code start} calls its callback back (then handles the link again), or for
+     * {@link #STAKE_WALLET_WAIT_MS} at most (then {@code fallback}, when given). One wait at a time.
+     */
+    private void waitForStake(Utilities.Callback<Runnable> start, Runnable fallback) {
+        final Runnable[] waiter = new Runnable[1];
+        final Runnable timeout = () -> {
+            if (pendingStake != waiter[0]) return;
+            pendingStake = null;
+            done();
+            if (fallback != null) fallback.run();
+        };
+        waiter[0] = () -> {
+            if (pendingStake != waiter[0]) return;
+            pendingStake = null;
+            AndroidUtilities.cancelRunOnUIThread(timeout);
+            done();
+            handleStake();
+        };
+        pendingStake = waiter[0];
+        stakeWaiter = waiter[0];
+        init();
+        start.run(waiter[0]);
+        AndroidUtilities.runOnUIThread(timeout, STAKE_WALLET_WAIT_MS);
+    }
+
+    private static final String STAKE_INTRO_SHOWN = "walletStakeLinkIntroShown";
+    private static final long STAKE_WALLET_WAIT_MS = 5000;
+    /** Held here: the wallet keeps its ready callbacks weakly. One for all the links, {@link #stakeWaiter} is this one's. */
+    private static Runnable pendingStake;
+    private Runnable stakeWaiter;
+
+    private boolean handleSendGrams(Uri uri) {
+        if (!getMessagesController().config.walletAvailable.get()) return false;
+        final List<String> path = uri.getPathSegments();
+        if (path != null && !path.isEmpty() && "stake".equalsIgnoreCase(path.get(path.size() - 1))) {
+            return handleStake();
+        }
+        final Uri tonConnectUri = parseTonConnectStartApp(uri.getQueryParameter("startapp"));
+        if (tonConnectUri != null) {
+            handleTc(tonConnectUri);
+            return true;
+        }
+        final String recipient = uri.getQueryParameter("to");
+        final String amount = uri.getQueryParameter("amount");
+        String _text = uri.getQueryParameter("text");
+        if (TextUtils.isEmpty(_text)) _text = uri.getQueryParameter("comment");
+        final String text = limitWalletComment(_text);
+        final boolean textEncrypted = uri.getBooleanQueryParameter("encrypted", false);
+        final long nanos;
+        if (amount != null) {
+            if (TextUtils.isEmpty(recipient) || !amount.matches("[0-9]+(?:\\.[0-9]+)?")) return true;
+            try {
+                nanos = new BigDecimal(amount).movePointRight(9).longValueExact();
+            } catch (ArithmeticException | NumberFormatException e) {
+                return true;
+            }
+        } else {
+            nanos = 0;
+        }
+
+        if (TextUtils.isEmpty(recipient)) {
+            presentFragment(new WalletActivity());
+        } else if (recipient.startsWith("@") || recipient.matches("[a-zA-Z0-9_]{1,32}")) {
+            final String username = recipient.startsWith("@") ? recipient.substring(1) : recipient;
+            if (TextUtils.isEmpty(username)) return true;
+            final TLMethod_contacts_resolveUsername req = new TLMethod_contacts_resolveUsername();
+            req.username = username;
+            init();
+            setRequestId(getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+                done();
+                if (response instanceof TLGen_contacts_ResolvedPeer) {
+                    final TLGen_contacts_ResolvedPeer resolved = (TLGen_contacts_ResolvedPeer) response;
+                    getMessagesController().putUsers(resolved.users, false);
+                    getMessagesController().putChats(resolved.chats, false);
+                    final TLGen_User user = getMessagesController().getUser(resolved.peer.user_id);
+                    if (user != null) {
+                        presentFragment(new WalletSendEnterAmount(user).setAmount(nanos).setComment(text, textEncrypted).setAllowOpenChat());
+                    }
+                } else if (error != null) {
+                    getBulletinFactory().showForError(error);
+                }
+            })));
+        } else {
+            if (!WalletEngine2.isValidRecipientAddress(recipient)) return true;
+            presentFragment(new WalletSendEnterAmount(recipient).setAmount(nanos).setComment(text, textEncrypted).setAllowOpenChat());
+        }
+        return true;
+    }
+
+    private static String limitWalletComment(String text) {
+        if (text == null) return null;
+        final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+        // Match the UTF-8 byte limit in WalletSendEnterAmount's comment dialog.
+        int length = 960;
+        if (bytes.length <= length) return text;
+        while ((bytes[length] & 0xC0) == 0x80) {
+            length--;
+        }
+        return new String(bytes, 0, length, StandardCharsets.UTF_8);
+    }
+
+    private static Uri parseTonConnectStartApp(String startapp) {
+        if (startapp == null || !startapp.startsWith("tonconnect-")) return null;
+        final String query = startapp.substring("tonconnect-".length())
+            .replace("--", "%")
+            .replace("__", "=")
+            .replace("-", "&")
+            .replace("%5F", "_")
+            .replace("%2D", "-")
+            .replace("%2E", ".");
+        return Uri.parse("tc://connect?" + query);
+    }
+
+    private boolean handleTon(Uri uri) {
+        if (!getMessagesController().config.walletAvailable.get()) return false;
+        uri = normalizeTgUri(uri);
+
+        final List<String> _segments = uri.getPathSegments();
+        if (_segments == null) return false;
+        final ArrayList<String> segments = new ArrayList<>(_segments);
+        final String authority = uri.getAuthority();
+        if (!TextUtils.isEmpty(authority))
+            segments.add(0, authority);
+        if (segments.isEmpty()) return false;
+
+        final String first = segments.get(0);
+        final String second = segments.size() > 1 ? segments.get(1) : null;
+
+        if ("transfer".equalsIgnoreCase(first)) {
+            final String address = second;
+            if (segments.size() != 2 || !WalletEngine2.isValidRecipientAddress(address)) return true;
+            Long amount = null;
+            try {
+                amount = Long.parseLong(uri.getQueryParameter("amount"));
+            } catch (Throwable e) {}
+            String text = uri.getQueryParameter("text");
+            if (TextUtils.isEmpty(text))
+                text = uri.getQueryParameter("comment");
+            text = limitWalletComment(text);
+            final boolean text_encrypted = uri.getBooleanQueryParameter("encrypted", false);
+            try {
+                final WalletSendEnterAmount fragment = new WalletSendEnterAmount(address);
+                if (amount != null && amount > 0) {
+                    fragment.setAmount(amount);
+                }
+                if (!TextUtils.isEmpty(text)) {
+                    fragment.setComment(text, text_encrypted);
+                }
+                fragment.setAllowOpenChat();
+                presentFragment(fragment);
+                return true;
+            } catch (Throwable e) {
+                FileLog.e(e);
+            }
+        }
+
+        return false;
+    }
+
+    private static boolean isTonConnectReturnTarget(String target) {
+        if ("back".equals(target) || "none".equals(target)) return true;
+        try {
+            java.net.URI uri = new java.net.URI(target);
+            String scheme = uri.getScheme();
+            if (scheme == null || uri.getRawSchemeSpecificPart().isEmpty()) return false;
+            switch (scheme.toLowerCase(java.util.Locale.ROOT)) {
+                case "javascript": case "data": case "file": case "content": case "intent": case "tc":
+                    return false;
+                case "http": case "https":
+                    return uri.getHost() != null && uri.getRawUserInfo() == null;
+                default:
+                    return true;
+            }
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
+    private void returnFromTonConnect(String target) {
+        if (activity.isFinishing() || activity.isDestroyed() || "none".equals(target)) return;
+        if ("back".equals(target)) {
+            if (isExternalIntent) activity.moveTaskToBack(true);
+        } else {
+            Browser.openUrlInSystemBrowser(activity, target);
+        }
+    }
+
+    private Runnable tonConnectRetry;
+    private boolean tonConnectCancelled;
+
+    private boolean canOpenTonConnectTransaction() {
+        return !tonConnectCancelled && !activity.isFinishing() && !activity.isDestroyed()
+                && LaunchActivity.isResumed && !SharedConfig.appLocked
+                && !SharedConfig.isWaitingForPasscodeEnter
+                && UserConfig.selectedAccount == currentAccount;
+    }
+
+    private void requestTonConnectTransaction(String dappClientId, String traceId, String returnTo, int attempt) {
+        if (tonConnectCancelled || activity.isFinishing() || activity.isDestroyed()) {
+            done();
+            return;
+        }
+        TLMethod_wallet_tonConnectGetPending request = new TLMethod_wallet_tonConnectGetPending();
+        request.dapp_client_id = dappClientId;
+        setRequestId(getConnectionsManager().sendRequestTyped(request, AndroidUtilities::runOnUIThread, (pending, error) -> {
+            currentRequestId = -1;
+            if (tonConnectCancelled || activity.isFinishing() || activity.isDestroyed()) {
+                done();
+                return;
+            }
+            if (error != null) {
+                done();
+                if (canOpenTonConnectTransaction()) getBulletinFactory().showForError(error);
+                return;
+            }
+            if (pending != null && pending.session != null && !pending.session.closed
+                    && !pending.session.closing && !pending.session.pending
+                    && dappClientId.equals(pending.session.dapp_client_id)) {
+                for (TLGen_TonConnectRequest item : pending.requests) {
+                    if (traceId.equals(item.trace_id) && item.session_id == pending.session.id
+                            && item.expires > getConnectionsManager().getCurrentTime()) {
+                        if (!canOpenTonConnectTransaction()) break;
+                        final BaseFragment fragment = getLastFragment();
+                        if (fragment == null || fragment.getContext() == null) break;
+                        done();
+                        GramWalletTonConnect.openTransactionRequest(activity, currentAccount, item.session_id,
+                                item.msg_id, fragment.getResourceProvider(), () -> {
+                                    if (canOpenTonConnectTransaction()) returnFromTonConnect(returnTo);
+                                });
+                        return;
+                    }
+                }
+            }
+            // The browser can launch the wallet before the bridge delivers its request.
+            if (attempt < 10) {
+                tonConnectRetry = () -> requestTonConnectTransaction(dappClientId, traceId, returnTo, attempt + 1);
+                AndroidUtilities.runOnUIThread(tonConnectRetry, 500);
+            } else {
+                done();
+                if (canOpenTonConnectTransaction()) {
+                    BulletinFactory.showError(LocaleController.getString(R.string.WalletTonConnectRequestUnavailable));
+                }
+            }
+        }));
+    }
+
+    private boolean handleTc(Uri uri) {
+        uri = normalizeTgUri(uri);
+
+        final List<String> _segments = uri.getPathSegments();
+        if (_segments == null) return false;
+        final ArrayList<String> segments = new ArrayList<>(_segments);
+        final String authority = uri.getAuthority();
+        if (!TextUtils.isEmpty(authority))
+            segments.add(0, authority);
+        final boolean isConnect = segments.isEmpty() || "connect".equalsIgnoreCase(segments.get(0));
+
+        if (isConnect) {
+            final String dappClientId, manifestUrl, requestJson, traceId, embeddedRequest, returnTo;
+            try {
+                if (!"2".equals(uri.getQueryParameter("v"))) return false;
+                dappClientId = uri.getQueryParameter("id");
+                final String r = uri.getQueryParameter("r");
+                requestJson = r;
+                traceId = uri.getQueryParameter("trace_id");
+                embeddedRequest = uri.getQueryParameter("e");
+                String ret = uri.getQueryParameter("ret");
+                returnTo = ret == null || !isTonConnectReturnTarget(ret) ? "back" : ret;
+                if (r == null) {
+                    if (isEmpty(dappClientId) || isEmpty(traceId)) return false;
+                    init();
+                    requestTonConnectTransaction(dappClientId, traceId, returnTo, 0);
+                    return true;
+                }
+                final JSONObject rObject = SafeJson.parseObject(r);
+                manifestUrl = rObject.getString("manifestUrl");
+            } catch (Exception e) {
+                FileLog.e(e);
+                return false;
+            }
+
+            init();
+            final GramWallet wallet = GramWallet.getInstance(currentAccount);
+            wallet.whenReady(() -> {
+                wallet.tonConnect.createSession(dappClientId, manifestUrl, requestJson, traceId, embeddedRequest, (session, error) -> {
+                    done();
+                    if (session == null) {
+                        BulletinFactory.showError(error == null ? LocaleController.getString(R.string.WalletTonConnectSessionResponseEmpty) : error);
+                        return;
+                    }
+                    final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+                    if (fragment == null || fragment.getContext() == null) return;
+                    GramWalletTonConnect.showConnectSheet(
+                        fragment.getContext(),
+                        currentAccount,
+                        session,
+                        fragment.getResourceProvider(),
+                        () -> returnFromTonConnect(returnTo)
+                    );
+                });
+            });
+        }
+
+        return false;
     }
 
     private void setRequestId(int requestId) {
@@ -1479,6 +1909,9 @@ public class LinkManager {
     }
 
     private void cancel() {
+        if (stakeWaiter != null && pendingStake == stakeWaiter) pendingStake = null;
+        tonConnectCancelled = true;
+        if (tonConnectRetry != null) AndroidUtilities.cancelRunOnUIThread(tonConnectRetry);
         if (currentRequestId >= 0) {
             getConnectionsManager().cancelRequest(currentRequestId, true);
             currentRequestId = -1;

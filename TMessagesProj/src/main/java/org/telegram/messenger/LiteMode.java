@@ -3,20 +3,25 @@ package org.telegram.messenger;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.SystemClock;
 
 import androidx.annotation.RequiresApi;
 import androidx.core.math.MathUtils;
 
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
+import org.telegram.utils.glass.GlassEngine;
 
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+
+import me.vkryl.core.BitwiseUtils;
 
 public class LiteMode {
 
@@ -103,8 +108,8 @@ public class LiteMode {
         if (!loaded) {
             loadPreference();
         }
-        if (!ignorePowerSaving && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            if (getBatteryLevel() <= powerSaverLevel && powerSaverLevel > 0) {
+        if (!ignorePowerSaving) {
+            if (powerSaverLevel > 0 && isBatteryLow(getBatteryLevel())) {
                 if (!lastPowerSaverApplied) {
                     onPowerSaverApplied(lastPowerSaverApplied = true);
                 }
@@ -117,20 +122,73 @@ public class LiteMode {
         return value;
     }
 
-    private static int lastBatteryLevelCached = -1;
-    private static long lastBatteryLevelChecked;
+    private static final long BATTERY_LEVEL_QUERY_INTERVAL = 60 * 1000;
 
-    @RequiresApi(api = Build.VERSION_CODES.LOLLIPOP)
+    private static volatile int lastBatteryLevel = -1;
+    private static volatile long lastBatteryLevelChecked;
+    private static volatile boolean batteryLevelQueryRunning;
+
+    private static boolean isBatteryLow(int batteryLevel) {
+        return powerSaverLevel >= 100 || batteryLevel >= 0 && batteryLevel <= powerSaverLevel;
+    }
+
+    // returns the cached level (-1 if unknown); BatteryReceiver is the main source, BatteryManager is only queried in background
     public static int getBatteryLevel() {
-        long time = 0;
-        if (lastBatteryLevelCached < 0 || (time = System.currentTimeMillis()) - lastBatteryLevelChecked > 1000 * 12) {
+        final long time = SystemClock.elapsedRealtime();
+        if (!batteryLevelQueryRunning && (lastBatteryLevelChecked == 0 || time - lastBatteryLevelChecked > BATTERY_LEVEL_QUERY_INTERVAL)) {
+            batteryLevelQueryRunning = true;
+            lastBatteryLevelChecked = time;
+            Utilities.globalQueue.postRunnable(LiteMode::queryBatteryLevel);
+        }
+        return lastBatteryLevel;
+    }
+
+    private static void queryBatteryLevel() {
+        int level = -1;
+        try {
             BatteryManager batteryManager = (BatteryManager) ApplicationLoader.applicationContext.getSystemService(Context.BATTERY_SERVICE);
             if (batteryManager != null) {
-                lastBatteryLevelCached = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-                lastBatteryLevelChecked = time;
+                level = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
             }
+        } catch (Throwable e) {
+            FileLog.e(e);
         }
-        return lastBatteryLevelCached;
+        lastBatteryLevelChecked = SystemClock.elapsedRealtime();
+        batteryLevelQueryRunning = false;
+        if (level >= 0 && level <= 100) {
+            setBatteryLevel(level);
+        }
+    }
+
+    private static void setBatteryLevel(int level) {
+        lastBatteryLevelChecked = SystemClock.elapsedRealtime();
+        if (lastBatteryLevel == level) {
+            return;
+        }
+        lastBatteryLevel = level;
+        // check power saver applied
+        AndroidUtilities.runOnUIThread(() -> getValue(false));
+    }
+
+    private static void onBatteryChanged(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        final int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        final int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+        if (level >= 0 && scale > 0) {
+            setBatteryLevel(MathUtils.clamp(Math.round(level * 100f / scale), 0, 100));
+        }
+    }
+
+    public static void registerBatteryReceiver() {
+        try {
+            // ACTION_BATTERY_CHANGED is sticky, the current state is returned right away
+            final Intent intent = ApplicationLoader.applicationContext.registerReceiver(new BatteryReceiver(), new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            onBatteryChanged(intent);
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     private static int preprocessFlag(int flag) {
@@ -146,10 +204,18 @@ public class LiteMode {
         return flag;
     }
 
+    /** Blur needs RenderEffect; below it FLAG_CHAT_BLUR is hidden in settings and always off. */
+    public static boolean isBlurSupported() {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+    }
+
     public static boolean isEnabled(int flag) {
         if (flag == FLAG_CHAT_FORUM_TWOCOLUMN && AndroidUtilities.isTablet()) {
             // always enabled for tablets
             return true;
+        }
+        if (!isBlurSupported()) {
+            flag &= ~FLAG_CHAT_BLUR;
         }
         return (getValue() & preprocessFlag(flag)) > 0;
     }
@@ -173,24 +239,24 @@ public class LiteMode {
         savePreference();
     }
 
-    public static void updatePresets(TLRPC.TL_jsonObject json) {
+    public static void updatePresets(TLGen_JSONValue_jsonObject json) {
         for (int i = 0; i < json.value.size(); ++i) {
-            TLRPC.TL_jsonObjectValue kv = json.value.get(i);
-            if ("settings_mask".equals(kv.key) && kv.value instanceof TLRPC.TL_jsonArray) {
-                ArrayList<TLRPC.JSONValue> array = ((TLRPC.TL_jsonArray) kv.value).value;
+            TLGen_JSONObjectValue kv = json.value.get(i);
+            if ("settings_mask".equals(kv.key) && kv.value instanceof TLGen_JSONValue_jsonArray) {
+                ArrayList<TLGen_JSONValue> array = ((TLGen_JSONValue_jsonArray) kv.value).value;
                 try {
-                    PRESET_LOW = (int) ((TLRPC.TL_jsonNumber) array.get(0)).value;
-                    PRESET_MEDIUM = (int) ((TLRPC.TL_jsonNumber) array.get(1)).value;
-                    PRESET_HIGH = (int) ((TLRPC.TL_jsonNumber) array.get(2)).value;
+                    PRESET_LOW = (int) ((TLGen_JSONValue_jsonNumber) array.get(0)).value;
+                    PRESET_MEDIUM = (int) ((TLGen_JSONValue_jsonNumber) array.get(1)).value;
+                    PRESET_HIGH = (int) ((TLGen_JSONValue_jsonNumber) array.get(2)).value;
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
-            } else if ("battery_low".equals(kv.key) && kv.value instanceof TLRPC.TL_jsonArray) {
-                ArrayList<TLRPC.JSONValue> array = ((TLRPC.TL_jsonArray) kv.value).value;
+            } else if ("battery_low".equals(kv.key) && kv.value instanceof TLGen_JSONValue_jsonArray) {
+                ArrayList<TLGen_JSONValue> array = ((TLGen_JSONValue_jsonArray) kv.value).value;
                 try {
-                    BATTERY_LOW = (int) ((TLRPC.TL_jsonNumber) array.get(0)).value;
-                    BATTERY_MEDIUM = (int) ((TLRPC.TL_jsonNumber) array.get(1)).value;
-                    BATTERY_HIGH = (int) ((TLRPC.TL_jsonNumber) array.get(2)).value;
+                    BATTERY_LOW = (int) ((TLGen_JSONValue_jsonNumber) array.get(0)).value;
+                    BATTERY_MEDIUM = (int) ((TLGen_JSONValue_jsonNumber) array.get(1)).value;
+                    BATTERY_HIGH = (int) ((TLGen_JSONValue_jsonNumber) array.get(2)).value;
                 } catch (Exception e) {
                     FileLog.e(e);
                 }
@@ -339,6 +405,9 @@ public class LiteMode {
         if ((changedFlags & FLAG_CHAT_BACKGROUND) > 0) {
             Theme.reloadWallpaper(true);
         }
+        if (BitwiseUtils.hasFlag(changedFlags, FLAG_CHAT_BLUR) || BitwiseUtils.hasFlag(changedFlags, FLAG_LIQUID_GLASS)) {
+            GlassEngine.getCurrentGlassSettings();
+        }
     }
 
     private static HashSet<Utilities.Callback<Boolean>> onPowerSaverAppliedListeners;
@@ -355,11 +424,10 @@ public class LiteMode {
         }
     }
 
-    public static class BatteryReceiver extends BroadcastReceiver {
+    private static class BatteryReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
-            lastBatteryLevelChecked = 0;
-            getValue();
+            onBatteryChanged(intent);
         }
     }
 }

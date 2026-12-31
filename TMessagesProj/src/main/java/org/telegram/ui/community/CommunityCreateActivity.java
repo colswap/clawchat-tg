@@ -20,16 +20,18 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.utils.DrawableUtils;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -42,20 +44,38 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.community.sheet.CommunityAddOptionsSheet;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 
 public class CommunityCreateActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
+
+    private GlassSourceColor actionBarSourceColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            if (actionBarSourceColor != null) {
+                actionBarSourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            }
+            if (actionBar != null) {
+                actionBar.invalidate();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
     private long dialogId;
-    private TLRPC.Chat currentChat;
-    private TLRPC.User currentUser;
+    private TLGen_Chat currentChat;
+    private TLGen_User currentUser;
 
     private FrameLayout containerView;
     private UniversalRecyclerView listView;
     private CommunityHeaderView communityHeaderView;
-    private ArrayList<TLRPC.Chat> joinedCommunities;
+    private ArrayList<TLGen_Chat> joinedCommunities;
 
     private NotificationCenter.ObserversGroup observersGroup;
 
@@ -100,15 +120,16 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
                 }
             }
         });
-        BlurredBackgroundSourceColor sourceColor = new BlurredBackgroundSourceColor();
+        GlassSourceColor sourceColor = new GlassSourceColor();
         sourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        actionBarSourceColor = sourceColor;
         BlurredBackgroundDrawableViewFactory factory = new BlurredBackgroundDrawableViewFactory(sourceColor);
         actionBar.setBackground(null);
         actionBar.setupGlass(factory, BlurredBackgroundProviderImpl.topPanelChatActivity(resourceProvider));
         actionBar.setGlassOnlyBack();
 
         containerView = new FrameLayout(context);
-        containerView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(containerView, Theme.key_windowBackgroundGray);
 
 
         communityHeaderView = new CommunityHeaderView(context, resourceProvider);
@@ -128,6 +149,7 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
         listView.setClipToPadding(false);
         listView.adapter.setApplyBackground(false);
+        listView.adapter.setCompactTextCells(true);
         listView.setSections();
         containerView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         containerView.addView(actionBar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
@@ -142,8 +164,8 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
 
         if (joinedCommunities != null && !joinedCommunities.isEmpty()) {
             items.add(UItem.asHeader(3, getString(R.string.CommunityAddToExistingCommunity)));
-            for (TLRPC.Chat community : joinedCommunities) {
-                TLRPC.ChatFull chatFull = getMessagesController().getChatFull(community.id);
+            for (TLGen_Chat community : joinedCommunities) {
+                TLGen_ChatFull chatFull = getMessagesController().getChatFull(community.id);
                 UItem item = UItem.asProfileCell(community);
                 item.id = Long.hashCode(community.id);
                 item.subtext = chatFull != null ? formatPluralString("Chats", chatFull.linked_peers != null ? chatFull.linked_peers.size() : 0) : getString(R.string.Loading);
@@ -158,14 +180,14 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
                 getString(R.string.CommunityNewCommunityTitle), null,
                 getString(R.string.CommunityNewCommunityNameHint), null, Integer.MAX_VALUE,
                 getString(R.string.Create), resourceProvider, name -> {
-                    final TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+                    final TLGen_Chat chat = getMessagesController().getChat(-dialogId);
                     showDialog(new CommunityAddOptionsSheet(getContext(), null, dialogId,
                         isHidden -> createNewCommunity(name, isHidden)));
             });
         }
-        if (item.object instanceof TLRPC.Chat) {
-            final TLRPC.Chat community = (TLRPC.Chat) item.object;
-            final TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+        if (item.object instanceof TLGen_Chat) {
+            final TLGen_Chat community = (TLGen_Chat) item.object;
+            final TLGen_Chat chat = getMessagesController().getChat(-dialogId);
             showDialog(new CommunityAddOptionsSheet(getContext(), community, dialogId,
                 isHidden -> linkToCommunity(community.id, isHidden)));
         }
@@ -233,7 +255,7 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             final int viewId = Long.hashCode(chatFull.id);
             final View view = listView.findViewByItemId(viewId);
             if (view instanceof ProfileSearchCell) {
@@ -303,6 +325,11 @@ public class CommunityCreateActivity extends BaseFragment implements Notificatio
         public void updateColors() {
             titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
             subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+        }
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_windowBackgroundWhiteBlackText);
+            colors.add(Theme.key_windowBackgroundWhiteGrayText2);
         }
 
         public void setTitle(CharSequence text) {

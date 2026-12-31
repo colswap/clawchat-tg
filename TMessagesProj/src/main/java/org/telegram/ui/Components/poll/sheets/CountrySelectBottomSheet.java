@@ -30,10 +30,11 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.utils.GradientProtectionDrawable;
 import org.telegram.messenger.utils.TextWatcherImpl;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.GraySectionCell;
@@ -82,9 +83,9 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
 
     private static final int BOTTOM_HEIGHT_DP = 60;
 
-    private final Map<String, List<TLRPC.TL_help_country>> countriesMap = new HashMap<>();
+    private final Map<String, List<TLGen_help_Country>> countriesMap = new HashMap<>();
     private final List<String> countriesLetters = new ArrayList<>();
-    private final List<TLRPC.TL_help_country> countriesList = new ArrayList<>();
+    private final List<TLGen_help_Country> countriesList = new ArrayList<>();
 
     private String query;
     private UniversalAdapter adapter;
@@ -127,7 +128,7 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
                     return;
                 }
 
-                final TLRPC.TL_help_country country = (TLRPC.TL_help_country) adapter.getItem(position - 1).object;
+                final TLGen_help_Country country = (TLGen_help_Country) adapter.getItem(position - 1).object;
                 if (country == null) {
                     return;
                 }
@@ -179,7 +180,7 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
                 super.onDraw(canvas);
             }
         };
-        doneItem.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+        ThemeBind.textColor(doneItem, Theme.key_featuredStickers_buttonText, resourcesProvider);
         doneItem.setText(getString(R.string.Save));
         doneItem.setTypeface(AndroidUtilities.bold());
         doneItem.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -322,7 +323,7 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
 
             if (countriesToSelect != null) {
                 for (String c : countriesToSelect) {
-                    TLRPC.TL_help_country country = findCountry(c);
+                    TLGen_help_Country country = findCountry(c);
                     if (country != null) {
                         final GroupCreateSpan span = new GroupCreateSpan(getContext(), country);
                         span.setOnClickListener(CountrySelectBottomSheet.this::onSpanClick);
@@ -421,9 +422,9 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
     }
 
 
-    private TLRPC.TL_help_country findCountry(String code) {
+    private TLGen_help_Country findCountry(String code) {
         for (String letter : countriesLetters) {
-            for (TLRPC.TL_help_country country : countriesMap.get(letter)) {
+            for (TLGen_help_Country country : countriesMap.get(letter)) {
                 if (TextUtils.equals(code, country.iso2)) {
                     return country;
                 }
@@ -448,7 +449,7 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
         ah -= gapH;
 
         for (String letter : countriesLetters) {
-            for (TLRPC.TL_help_country country : countriesMap.get(letter)) {
+            for (TLGen_help_Country country : countriesMap.get(letter)) {
                 if (isSearching()) {
                     String q = translitSafe(query).toLowerCase();
                     if (!SelectorBottomSheet.matchLocal(country, q)) continue;
@@ -478,11 +479,11 @@ public class CountrySelectBottomSheet extends BottomSheetWithRecyclerListView im
         @Override
         public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
             SelectorCountryCell cell = (SelectorCountryCell) view;
-            cell.setCountry((TLRPC.TL_help_country) item.object, divider);
+            cell.setCountry((TLGen_help_Country) item.object, divider);
             cell.setChecked(item.checked, false);
         }
 
-        public static UItem asCountry(TLRPC.TL_help_country country, boolean checked) {
+        public static UItem asCountry(TLGen_help_Country country, boolean checked) {
             UItem item = UItem.ofFactory(Factory.class);
             item.text = country.iso2;
             item.object = country;

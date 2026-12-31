@@ -5,6 +5,7 @@ import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 import static org.telegram.messenger.MessagesController.findUpdatesAndRemove;
 
+import org.telegram.messenger.FileLog;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -18,11 +19,8 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
-import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.Layout;
 import android.text.SpannableString;
@@ -33,6 +31,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -41,21 +40,18 @@ import android.widget.TextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
-import org.telegram.messenger.LiteMode;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_phone;
-import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
@@ -63,6 +59,7 @@ import org.telegram.messenger.AccountInstance;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -82,7 +79,6 @@ import org.telegram.ui.Components.FragmentContextView;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkSpanDrawable;
-import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.ProgressButton;
 import org.telegram.ui.Components.QRCodeBottomSheet;
 import org.telegram.ui.Components.RLottieImageView;
@@ -95,18 +91,12 @@ import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
-import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
-import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
-import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
-import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
-import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
-import org.telegram.ui.Components.chat.ViewPositionWatcher;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 import org.telegram.ui.Stories.recorder.HintView2;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -124,23 +114,19 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 public class CallLogActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, MainTabsActivity.TabFragmentDelegate {
-	private final int ADDITIONAL_LIST_HEIGHT_DP = Build.VERSION.SDK_INT >= 31 ? 48 : 0;
 
 	private EmptyTextProgressView emptyView;
 	private LinearLayoutManager layoutManager;
 	private UniversalRecyclerView listView;
+	private View actionBarBackground;
 	private RecyclerAnimationScrollHelper scrollHelper;
 	private FragmentFloatingButton floatingButton;
 	private FlickerLoadingView flickerLoadingView;
 	private SizeNotifierFrameLayout contentView;
-	private HeaderShadowView headerShadowView;
 	private HintView2 hideCallTabsHintView;
 	private boolean needFinishFragment = true;
 	private boolean hasMainTabs;
 
-	private @Nullable ImageView actionModeCloseView;
-	private NumberTextView selectedDialogsCountTextView;
-	private final ArrayList<View> actionModeViews = new ArrayList<>();
 
 	private ActionBarMenuItem otherItem;
 
@@ -157,13 +143,8 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	private FrameLayout fragmentContextViewWrapper;
 	private FragmentContextView fragmentContextView;
 
-	private Drawable greenDrawable;
-	private Drawable greenDrawable2;
-	private Drawable redDrawable;
-	private Drawable redDrawable2;
-	private ImageSpan iconOut, iconIn, iconMissedIn, getIconMissedOut;
-	private TLRPC.User lastCallUser;
-	private TLRPC.Chat lastCallChat;
+	private TLGen_User lastCallUser;
+	private TLGen_Chat lastCallChat;
 
 	private Long waitingForCallChatId;
 
@@ -175,6 +156,8 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	private static final int TYPE_MISSED_OUT = 3;
 
 	private static final int delete = 2;
+	private static final int delete_all = 3;
+	private static final int hide_calls_tab = 4;
 
 	public CallLogActivity() {
 		this(null);
@@ -182,21 +165,6 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	public CallLogActivity(Bundle args) {
 		super(args);
-
-		iBlur3SourceColor = new BlurredBackgroundSourceColor();
-		iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundGray));
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-			scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
-			iBlur3SourceGlassFrosted = new BlurredBackgroundSourceRenderNode(null);
-			iBlur3SourceGlass = new BlurredBackgroundSourceRenderNode(null);
-			iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlass);
-			iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
-		} else {
-			scrollableViewNoiseSuppressor = null;
-			iBlur3SourceGlassFrosted = null;
-			iBlur3SourceGlass = null;
-			iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
-		}
 	}
 
 	private class EmptyTextProgressView extends FrameLayout {
@@ -228,7 +196,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			});
 
 			emptyTextView1 = new TextView(context);
-			emptyTextView1.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+			ThemeBind.textColor(emptyTextView1, Theme.key_windowBackgroundWhiteBlackText);
 			emptyTextView1.setText(getString(R.string.MakeYourFirstCall));
 			emptyTextView1.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
 			emptyTextView1.setTypeface(AndroidUtilities.bold());
@@ -236,12 +204,12 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			addView(emptyTextView1, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 17, 40, 17, 0));
 
 			emptyTextView2 = new TextView(context);
-			String help = formatString(R.string.MakeYourFirstCallHint, getMessagesController().conferenceCallSizeLimit);
+			String help = formatString(R.string.MakeYourFirstCallHint, getMessagesController().config.conferenceCallSizeLimit.get());
 			if (AndroidUtilities.isTablet() && !AndroidUtilities.isSmallTablet()) {
 				help = help.replace('\n', ' ');
 			}
 			emptyTextView2.setText(help);
-			emptyTextView2.setTextColor(Theme.getColor(Theme.key_emptyListPlaceholder));
+			ThemeBind.textColor(emptyTextView2, Theme.key_emptyListPlaceholder);
 			emptyTextView2.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
 			emptyTextView2.setGravity(Gravity.CENTER);
 			emptyTextView2.setLineSpacing(AndroidUtilities.dp(2), 1);
@@ -290,15 +258,15 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			}
 			ArrayList<MessageObject> arr = (ArrayList<MessageObject>) args[1];
 			for (MessageObject msg : arr) {
-				if (msg.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall) {
+				if (msg.messageOwner.action instanceof TLGen_MessageAction_messageActionPhoneCall) {
 					long fromId = msg.getFromChatId();
 					long userID = fromId == getUserConfig().getClientUserId() ? msg.messageOwner.peer_id.user_id : fromId;
 					int callType = fromId == getUserConfig().getClientUserId() ? TYPE_OUT : TYPE_IN;
-					TLRPC.PhoneCallDiscardReason reason = msg.messageOwner.action.reason;
-					if (callType == TYPE_IN && (reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed || reason instanceof TLRPC.TL_phoneCallDiscardReasonBusy)) {
+					TLGen_PhoneCallDiscardReason reason = msg.messageOwner.action.reason;
+					if (callType == TYPE_IN && (reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonMissed || reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonBusy)) {
 						callType = TYPE_MISSED_IN;
 					}
-					if (callType == TYPE_OUT && (reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed || reason instanceof TLRPC.TL_phoneCallDiscardReasonBusy)) {
+					if (callType == TYPE_OUT && (reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonMissed || reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonBusy)) {
 						callType = TYPE_MISSED_OUT;
 					}
 					if (!calls.isEmpty()) {
@@ -312,7 +280,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					row.calls.clear();
 					row.calls.add(msg.messageOwner);
 					row.users.clear();
-					final TLRPC.User user = getMessagesController().getUser(userID);
+					final TLGen_User user = getMessagesController().getUser(userID);
 					if (user != null) {
 						row.users.add(user);
 					}
@@ -320,8 +288,8 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					row.video = msg.isVideoCall();
 					calls.add(0, row);
 					listView.adapter.update(true);
-				} else if (msg.messageOwner.action instanceof TLRPC.TL_messageActionConferenceCall) {
-					final TLRPC.TL_messageActionConferenceCall action = (TLRPC.TL_messageActionConferenceCall) msg.messageOwner.action;
+				} else if (msg.messageOwner.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
+					final TLGen_MessageAction_messageActionConferenceCall action = (TLGen_MessageAction_messageActionConferenceCall) msg.messageOwner.action;
 					long fromId = msg.getFromChatId();
 					final Set<Long> userIds = action.other_participants.stream().map(DialogObject::getPeerDialogId).collect(Collectors.toSet());
 					userIds.add(fromId == getUserConfig().getClientUserId() ? msg.messageOwner.peer_id.user_id : fromId);
@@ -347,14 +315,14 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 							sameRow.calls.add(0, msg.messageOwner);
 							for (long userId : userIds) {
 								boolean contains = false;
-								for (TLRPC.User user : sameRow.users) {
+								for (TLGen_User user : sameRow.users) {
 									if (userId == user.id) {
 										contains = true;
 										break;
 									}
 								}
 								if (!contains) {
-									final TLRPC.User user = getMessagesController().getUser(userId);
+									final TLGen_User user = getMessagesController().getUser(userId);
 									if (user != null) {
 										sameRow.users.add(user);
 									}
@@ -370,7 +338,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					row.calls.add(msg.messageOwner);
 					row.users.clear();
 					for (long userId : userIds) {
-						final TLRPC.User user = getMessagesController().getUser(userId);
+						final TLGen_User user = getMessagesController().getUser(userId);
 						if (user != null) {
 							row.users.add(user);
 						}
@@ -421,7 +389,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			if (waitingForCallChatId == null) {
 				return;
 			}
-			TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+			TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
 			if (chatFull.id == waitingForCallChatId) {
 				ChatObject.Call groupCall = getMessagesController().getGroupCall(waitingForCallChatId, true);
 				if (groupCall != null) {
@@ -441,13 +409,13 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		}
 	}
 
-	private static boolean eq(long userId, ArrayList<TLRPC.User> users) {
+	private static boolean eq(long userId, ArrayList<TLGen_User> users) {
 		return users.size() == 1 && users.get(0).id == userId;
 	}
-	private static boolean eq(Set<Long> userIds, ArrayList<TLRPC.User> users) {
+	private static boolean eq(Set<Long> userIds, ArrayList<TLGen_User> users) {
 		if (userIds.size() != users.size())
 			return false;
-		for (TLRPC.User user : users) {
+		for (TLGen_User user : users) {
 			if (!userIds.contains(user.id)) {
 				return false;
 			}
@@ -482,8 +450,8 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			addView(avatarsImageView, LayoutHelper.createFrame(72, LayoutHelper.MATCH_PARENT, LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT, -2, 0, 0, 0));
 
 			imageView = new ImageView(context);
-			imageView.setColorFilter(Theme.getColor(Theme.key_telegram_color_text), PorterDuff.Mode.SRC_IN);
-			imageView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 1));
+			ThemeBind.colorFilter(imageView, Theme.key_telegram_color_text, PorterDuff.Mode.SRC_IN);
+			ThemeBind.selectorBackground(imageView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 1), null, ThemeBind.of(Theme.key_listSelector));
 			imageView.setScaleType(ImageView.ScaleType.CENTER);
 			imageView.setContentDescription(getString(R.string.Call));
 			addView(imageView, LayoutHelper.createFrame(48, 48, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.CENTER_VERTICAL, 8, 0, 8, 0));
@@ -515,10 +483,10 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			}
 			switch (row.type) {
 				case TYPE_OUT:
-					subtitle.setSpan(iconOut(getContext()), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+					subtitle.setSpan(iconOut(), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 					break;
 				case TYPE_IN:
-					subtitle.setSpan(iconIn(getContext()), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+					subtitle.setSpan(iconIn(), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 					break;
 				case TYPE_MISSED_IN:
 					subtitle.setSpan(iconMissedIn(getContext()), ldir.length(), ldir.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -541,7 +509,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					sb.append(LocaleController.formatPluralString("AndOther", row.users.size() - 3));
 				}
 
-				final ArrayList<TLRPC.User> users = new ArrayList<>(row.users);
+				final ArrayList<TLGen_User> users = new ArrayList<>(row.users);
 				users.add(UserConfig.getInstance(currentAccount).getCurrentUser());
 
 				profileSearchCell.setAllowEmojiStatus(false);
@@ -566,17 +534,25 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			imageView.setOnClickListener(imageOnClick);
 		}
 
-		private static ImageSpan iconOut(Context context) {
-			final Drawable greenDrawable = context.getResources().getDrawable(R.drawable.mini_call_out_16).mutate();
-			greenDrawable.setBounds(0, 0, greenDrawable.getIntrinsicWidth(), greenDrawable.getIntrinsicHeight());
-			greenDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3), PorterDuff.Mode.MULTIPLY));
-			return new ImageSpan(greenDrawable, ImageSpan.ALIGN_BOTTOM);
+		private Drawable iconOutDrawable, iconInDrawable;
+
+		private ImageSpan iconOut() {
+			if (iconOutDrawable == null) {
+				final Drawable greenDrawable = getContext().getResources().getDrawable(R.drawable.mini_call_out_16).mutate();
+				greenDrawable.setBounds(0, 0, greenDrawable.getIntrinsicWidth(), greenDrawable.getIntrinsicHeight());
+				ThemeBind.drawableColorFilter(profileSearchCell, greenDrawable, Theme.key_windowBackgroundWhiteGrayText3, PorterDuff.Mode.MULTIPLY);
+				iconOutDrawable = greenDrawable;
+			}
+			return new ImageSpan(iconOutDrawable, ImageSpan.ALIGN_BOTTOM);
 		}
-		private static ImageSpan iconIn(Context context) {
-			final Drawable greenDrawable2 = context.getResources().getDrawable(R.drawable.mini_call_in_16).mutate();
-			greenDrawable2.setBounds(0, 0, greenDrawable2.getIntrinsicWidth(), greenDrawable2.getIntrinsicHeight());
-			greenDrawable2.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3), PorterDuff.Mode.MULTIPLY));
-			return new ImageSpan(greenDrawable2, ImageSpan.ALIGN_BOTTOM);
+		private ImageSpan iconIn() {
+			if (iconInDrawable == null) {
+				final Drawable greenDrawable2 = getContext().getResources().getDrawable(R.drawable.mini_call_in_16).mutate();
+				greenDrawable2.setBounds(0, 0, greenDrawable2.getIntrinsicWidth(), greenDrawable2.getIntrinsicHeight());
+				ThemeBind.drawableColorFilter(profileSearchCell, greenDrawable2, Theme.key_windowBackgroundWhiteGrayText3, PorterDuff.Mode.MULTIPLY);
+				iconInDrawable = greenDrawable2;
+			}
+			return new ImageSpan(iconInDrawable, ImageSpan.ALIGN_BOTTOM);
 		}
 		private static ImageSpan iconMissedIn(Context context) {
 			final Drawable redDrawable = context.getResources().getDrawable(R.drawable.mini_call_in_16).mutate();
@@ -616,11 +592,11 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		}
 	}
 
-	private static class GroupCallCell extends FrameLayout {
+	private static class GroupCallCell extends FrameLayout implements Theme.Colorable {
 
 		private final ProfileSearchCell profileSearchCell;
 		private final ProgressButton button;
-		private TLRPC.Chat currentChat;
+		private TLGen_Chat currentChat;
 
 		public GroupCallCell(Context context) {
 			super(context);
@@ -637,14 +613,15 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 			button.setText(text);
 			button.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-			button.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+			ThemeBind.textColor(button, Theme.key_featuredStickers_buttonText);
 			button.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
 			button.setBackgroundRoundRect(Theme.getColor(Theme.key_telegram_color), Theme.getColor(Theme.key_featuredStickers_addButtonPressed), 16);
+			ThemeBind.fillBackground(button, button.getBackground(), ThemeBind.of(Theme.key_telegram_color));
 			button.setPadding(AndroidUtilities.dp(14), 0, AndroidUtilities.dp(14), 0);
 			addView(button, LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, 28, Gravity.TOP | Gravity.END, 0, 16, 14, 0));
 		}
 
-		public void setChat(TLRPC.Chat chat, View.OnClickListener onJoinClick) {
+		public void setChat(TLGen_Chat chat, View.OnClickListener onJoinClick) {
 			currentChat = chat;
 			button.setTag(chat.id);
 			String text;
@@ -677,17 +654,30 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 			@Override
 			public void bindView(View view, UItem item, boolean divider, UniversalAdapter adapter, UniversalRecyclerView listView) {
-				((GroupCallCell) view).setChat((TLRPC.Chat) item.object, item.clickCallback);
+				((GroupCallCell) view).setChat((TLGen_Chat) item.object, item.clickCallback);
 			}
 
-			public static UItem of(TLRPC.Chat chat, View.OnClickListener onJoinClick) {
+			public static UItem of(TLGen_Chat chat, View.OnClickListener onJoinClick) {
 				final UItem item = UItem.ofFactory(Factory.class);
 				item.object = chat;
 				item.clickCallback = onJoinClick;
 				return item;
 			}
 		}
-	}
+	
+	    @Override
+	    public void updateColors() {
+	        try {
+    	        button.setProgressColor(Theme.getColor(Theme.key_featuredStickers_buttonProgress));
+    	        invalidate();
+	    
+	        } catch (Exception e) {
+	            FileLog.e(e);
+	        }
+	    }
+}
+
+	private NotificationCenter.ObserversGroup observersGroup;
 
 	@Override
 	public boolean onFragmentCreate() {
@@ -695,11 +685,18 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		getCalls(0, 50);
 		activeGroupCalls = getMessagesController().getActiveGroupCalls();
 
-		getNotificationCenter().addObserver(this, NotificationCenter.didReceiveNewMessages);
-		getNotificationCenter().addObserver(this, NotificationCenter.messagesDeleted);
-		getNotificationCenter().addObserver(this, NotificationCenter.activeGroupCallsUpdated);
-		getNotificationCenter().addObserver(this, NotificationCenter.chatInfoDidLoad);
-		getNotificationCenter().addObserver(this, NotificationCenter.groupCallUpdated);
+		if (observersGroup != null) {
+			observersGroup.removeAllObservers();
+			observersGroup = null;
+		}
+
+		observersGroup = getNotificationCenter()
+			.createObserversGroup(this)
+			.add(NotificationCenter.didReceiveNewMessages)
+			.add(NotificationCenter.messagesDeleted)
+			.add(NotificationCenter.activeGroupCallsUpdated)
+			.add(NotificationCenter.chatInfoDidLoad)
+			.add(NotificationCenter.groupCallUpdated);
 
 		if (arguments != null) {
 			needFinishFragment = arguments.getBoolean("needFinishFragment", true);
@@ -714,53 +711,64 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	@Override
 	public void onFragmentDestroy() {
+		if (observersGroup != null) {
+			observersGroup.removeAllObservers();
+			observersGroup = null;
+		}
 		super.onFragmentDestroy();
-		getNotificationCenter().removeObserver(this, NotificationCenter.didReceiveNewMessages);
-		getNotificationCenter().removeObserver(this, NotificationCenter.messagesDeleted);
-		getNotificationCenter().removeObserver(this, NotificationCenter.activeGroupCallsUpdated);
-		getNotificationCenter().removeObserver(this, NotificationCenter.chatInfoDidLoad);
-		getNotificationCenter().removeObserver(this, NotificationCenter.groupCallUpdated);
 	}
 
-	@SuppressLint("UseCompatLoadingForDrawables")
-    @Override
+	@Override
+	protected boolean useSimpleActionBar() {
+		return true;
+	}
+
+	@Override
 	public View createView(Context context) {
+		setHasOwnBackground(true);
 		if (!hasMainTabs) {
-			actionBar.setBackButtonDrawable(new BackDrawable(false));
+			simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
 		}
-		actionBar.setAllowOverlayTitle(true);
-		actionBar.setTitle(getString(R.string.Calls));
-		actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+		simpleActionBar.setTitle(getString(R.string.Calls));
+		simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
 			@Override
 			public void onItemClick(int id) {
 				if (id == -1) {
-					if (actionBar.isActionModeShowed()) {
+					if (simpleActionBar.isActionModeShowed()) {
 						hideActionMode(true);
 					} else {
 						finishFragment();
 					}
 				} else if (id == delete) {
 					showDeleteAlert(false);
+				} else if (id == delete_all) {
+					showDeleteAlert(true);
+				} else if (id == hide_calls_tab) {
+					setCallsTabVisible(false);
+					final BulletinFactory factory = hasMainTabs ? BulletinFactory.global() : BulletinFactory.of(CallLogActivity.this);
+					factory.createSimpleBulletin(R.raw.contact_check, AndroidUtilities.replaceTags(getString(R.string.GroupCallTabWasHiddenTitle)), getString(R.string.UndoNoCaps), Bulletin.DURATION_PROLONG, true, () -> setCallsTabVisible(true))
+						.setDuration(Bulletin.DURATION_PROLONG)
+						.show();
 				}
 			}
 		});
 
-		ActionBarMenu menu = actionBar.createMenu();
+		SimpleActionBarMenu menu = simpleActionBar.createMenu();
 		otherItem = menu.addItem(10, R.drawable.ic_ab_other);
 		otherItem.setContentDescription(getString(R.string.AccDescrMoreOptions));
-		otherItem.setOnClickListener(v -> showItemOptions());
+		otherItem.addSubItem(hide_calls_tab, R.drawable.msg_archive_hide, getString(R.string.HideCallTab));
+		otherItem.setSubItemShown(hide_calls_tab, getMessagesController().callsTabShown());
+		otherItem.addSubItem(delete_all, R.drawable.msg_delete, getString(R.string.DeleteAllCalls))
+			.setColors(getThemedColor(Theme.key_text_RedRegular), getThemedColor(Theme.key_text_RedRegular));
 
 		listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
-		listView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, resourceProvider));
+		listView.setCaptureSectionsDecoratorAllowed(true);
 		listView.setSections();
+		listView.setSectionsDrawBackground(true);
 		listView.adapter.setApplyBackground(false);
 		contentView = new SizeNotifierFrameLayout(context) {
 			@Override
 			protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-				measureChildWithMargins(actionBar, widthMeasureSpec, 0, heightMeasureSpec, 0);
-				((MarginLayoutParams) topPanelLayout.getLayoutParams()).topMargin = actionBar.getMeasuredHeight() - dp(14);
-				((MarginLayoutParams) emptyView.getLayoutParams()).topMargin = actionBar.getMeasuredHeight();
-				((MarginLayoutParams) headerShadowView.getLayoutParams()).topMargin = actionBar.getMeasuredHeight();
 				checkUi_listViewPadding();
 				super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 			}
@@ -769,87 +777,29 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			protected void onLayout(boolean changed, int l, int t, int r, int b) {
 				super.onLayout(changed, l, t, r, b);
 				checkUi_floatingButton();
-				checkUi_listClip();
-			}
-
-			@Override
-			protected void dispatchDraw(Canvas canvas) {
-				if (Build.VERSION.SDK_INT >= 31 && scrollableViewNoiseSuppressor != null) {
-					blur3_InvalidateBlur();
-
-					final int width = getMeasuredWidth();
-					final int height = getMeasuredHeight();
-					if (iBlur3SourceGlassFrosted != null && !iBlur3SourceGlassFrosted.inRecording()) {
-						//if (iBlur3SourceGlassFrosted.needUpdateDisplayList(width, height) || iBlur3Invalidated) {
-						final Canvas c = iBlur3SourceGlassFrosted.beginRecording(width, height);
-						c.drawColor(getThemedColor(Theme.key_windowBackgroundGray));
-						if (SharedConfig.chatBlurEnabled()) {
-							scrollableViewNoiseSuppressor.draw(c, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
-						}
-						iBlur3SourceGlassFrosted.endRecording();
-						//}
-					}
-					if (iBlur3SourceGlass != null && !iBlur3SourceGlass.inRecording()) {
-						//if (iBlur3SourceGlass.needUpdateDisplayList(width, height) || iBlur3Invalidated) {
-						final Canvas c = iBlur3SourceGlass.beginRecording(width, height);
-						c.drawColor(getThemedColor(Theme.key_windowBackgroundGray));
-						if (SharedConfig.chatBlurEnabled()) {
-							scrollableViewNoiseSuppressor.draw(c, DownscaleScrollableNoiseSuppressor.DRAW_GLASS);
-						}
-						iBlur3SourceGlass.endRecording();
-						//}
-					}
-					iBlur3Invalidated = false;
-				}
-
-				super.dispatchDraw(canvas);
-			}
-
-			@Override
-			public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-				if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
-					canvas.drawRect(rectTmp, blurScrimPaint);
-					return;
-				}
-
-				canvas.save();
-				canvas.translate(0, -y);
-				iBlur3SourceGlassFrosted.draw(canvas, rectTmp.left, rectTmp.top + y, rectTmp.right, rectTmp.bottom + y);
-				canvas.restore();
-
-				final int oldScrimAlpha = blurScrimPaint.getAlpha();
-				blurScrimPaint.setAlpha(ChatActivity.ACTION_BAR_BLUR_ALPHA);
-				canvas.drawRect(rectTmp, blurScrimPaint);
-				blurScrimPaint.setAlpha(oldScrimAlpha);
 			}
 		};
 
-		iBlur3FactoryLiquidGlass.setSourceRootView(new ViewPositionWatcher(contentView), contentView);
-
-
-		iBlur3Capture = new ViewGroupPartRenderer(listView, contentView, listView::drawChild);
-		listView.addEdgeEffectListener(() -> listView.postOnAnimation(() -> {
-			checkUi_listClip();
-			blur3_InvalidateBlur();
-		}));
-
 		fragmentView = contentView;
-		fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
 		flickerLoadingView = new FlickerLoadingView(context);
 		flickerLoadingView.setViewType(FlickerLoadingView.CALL_LOG_TYPE);
-		flickerLoadingView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+		ThemeBind.backgroundColor(flickerLoadingView, Theme.key_windowBackgroundGray);
 		flickerLoadingView.showDate(false);
 		emptyView = new EmptyTextProgressView(context, flickerLoadingView);
-		contentView.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
 		listView.setClipToPadding(false);
 		listView.setEmptyView(emptyView);
 		listView.setLayoutManager(layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
 		listView.setVerticalScrollbarPosition(LocaleController.isRTL ? RecyclerListView.SCROLLBAR_POSITION_LEFT : RecyclerListView.SCROLLBAR_POSITION_RIGHT);
 		scrollHelper = new RecyclerAnimationScrollHelper(listView, layoutManager);
-		scrollHelper.setScrollListener(this::blur3_InvalidateBlur);
-		contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT, 0, -ADDITIONAL_LIST_HEIGHT_DP, 0, -ADDITIONAL_LIST_HEIGHT_DP));
+		scrollHelper.setScrollListener(glassEngine::invalidate);
+		contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.LEFT));
+		contentView.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+
+		actionBarBackground = new View(context);
+		actionBarBackground.setBackground(getBaseSimpleGlass().createActionBarFadeDrawable(actionBarBackground));
+		contentView.addView(actionBarBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 0, Gravity.TOP));
 
 		listView.setOnScrollListener(new RecyclerView.OnScrollListener() {
 			private boolean scrollUpdated;
@@ -866,20 +816,10 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					}
 				}
 
-				final View topChild = recyclerView.getChildAt(0);
-				int firstViewTop = topChild != null ? topChild.getTop() : 0;
-
 				if (dy != 0 && scrollUpdated) {
 					floatingButton.setButtonVisible(dy < 0, true);
 				}
 				scrollUpdated = true;
-
-				headerShadowView.setShadowVisible(!(firstVisibleItem == 0 && firstViewTop >= listView.getPaddingTop()), true);
-
-				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scrollableViewNoiseSuppressor != null) {
-					scrollableViewNoiseSuppressor.onScrolled(dx, dy);
-					blur3_InvalidateBlur();
-				}
 			}
 		});
 
@@ -896,16 +836,14 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		contentView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
 
 		topPanelLayout = new DialogsActivityTopPanelLayout(context);
-		topPanelLayout.setPadding(dp(11), dp(21), dp(11), dp(21));
-		topPanelLayout.setOnAnimatedHeightChangedListener(() -> {
-			blur3_InvalidateBlur();
-			checkUi_listViewPadding();
-		});
+		// the content exactly in the glass: the layout's background starts 14dp in and is inset by 7dp
+		topPanelLayout.setPadding(dp(11), dp(14) + dp(7), dp(11), dp(14) + dp(7));
+		topPanelLayout.setOnAnimatedHeightChangedListener(this::checkUi_listViewPadding);
 
-		BlurredBackgroundDrawable topPanelLayoutBackground = iBlur3FactoryLiquidGlass.create(topPanelLayout, BlurredBackgroundProviderImpl.topPanel(resourceProvider));
-		topPanelLayoutBackground.setRadius(dp(24));
-		topPanelLayoutBackground.setPadding(dp(7));
-		topPanelLayout.setBlurredBackground(topPanelLayoutBackground);
+		topPanelLayout.setBlurredBackground(getBaseSimpleGlass().factory.create(topPanelLayout)
+			.setColorProvider(BlurredBackgroundProviderImpl.topPanel(resourceProvider))
+			.setRadius(dp(24))
+			.setPadding(dp(7)));
 
 		fragmentContextViewWrapper = new FrameLayout(context);
 		topPanelLayout.addView(fragmentContextViewWrapper);
@@ -916,17 +854,11 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 				topPanelLayout.setViewVisible(fragmentContextViewWrapper, visibility == VISIBLE);
 			}
 		};
-		fragmentContextView.isInsideBubble = true;
 		fragmentContextViewWrapper.addView(fragmentContextView);
-		contentView.addView(topPanelLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 0, -14, 0, 0));
-		contentView.addView(actionBar);
-
-		headerShadowView = new HeaderShadowView(context, parentLayout);
-		headerShadowView.setShadowVisible(false, false);
-		contentView.addView(headerShadowView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 5, Gravity.TOP));
-
-		actionBar.setDrawBlurBackground(contentView);
-		actionBar.setAdaptiveBackground(listView);
+		topPanelLayout.setCallFragmentContextView(fragmentContextView);
+		// its glass 6dp from the sides of the screen (the layout's background is 4dp from its sides, inset by 7dp)
+		contentView.addView(topPanelLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, -5, -14, -5, 0));
+		contentView.addView(simpleActionBar);
 
 		Bulletin.addDelegate(this, new Bulletin.Delegate() {
 			@Override
@@ -955,7 +887,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 		if (hasActiveCalls || hasCalls) {
 			items.add(UItem.asButton(ID_CREATE_CALL, R.drawable.menu_call_create, getString(R.string.GroupCallCreate2)).accent());
-			if (!getUserConfig().showCallsTab) {
+			if (!getUserConfig().showCallsTab && !getMessagesController().newsFeedAllowed()) { // with News there is no Calls tab to show
 				items.add(UItem.asButton(ID_SHOW_IN_MAIN_TABS, R.drawable.menu_add_tab_24, getString(R.string.GroupCallShowInMainTabs)).accent());
 			}
 			items.add(UItem.asShadow(null));
@@ -964,7 +896,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		if (hasActiveCalls) {
 			for (Long chatId : activeGroupCalls) {
 				if (chatId == null) continue;
-				final TLRPC.Chat chat = getMessagesController().getChat(chatId);
+				final TLGen_Chat chat = getMessagesController().getChat(chatId);
 				if (chat == null) continue;
 				items.add(GroupCallCell.Factory.of(chat, this::onGroupCallClick));
 			}
@@ -985,28 +917,28 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	private View.OnClickListener onCallClick(CallLogRow row) {
 		return view -> {
 			if (row.users.size() == 1) {
-				final TLRPC.User user = row.users.get(0);
-				final TLRPC.UserFull userFull = getMessagesController().getUserFull(user.id);
+				final TLGen_User user = row.users.get(0);
+				final TLGen_UserFull userFull = getMessagesController().getUserFull(user.id);
 				VoIPHelper.startCall(lastCallUser = user, row.video, row.video || userFull != null && userFull.video_calls_available, getParentActivity(), null, getAccountInstance());
 			} else {
 				final boolean video = row.video;
 				final HashSet<Long> participants = new HashSet<>();
-				for (TLRPC.User user : row.users) {
+				for (TLGen_User user : row.users) {
 					participants.add(user.id);
 				}
 
-				final TLRPC.TL_inputGroupCallInviteMessage inputGroupCall = new TLRPC.TL_inputGroupCallInviteMessage();
+				final TLGen_InputGroupCall_inputGroupCallInviteMessage inputGroupCall = new TLGen_InputGroupCall_inputGroupCallInviteMessage();
 				inputGroupCall.msg_id = row.calls.get(0).id;
 
 				final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
 
-				final TL_phone.getGroupCall req = new TL_phone.getGroupCall();
+				final TLMethod_phone_getGroupCall req = new TLMethod_phone_getGroupCall();
 				req.call = inputGroupCall;
-				req.limit = getMessagesController().conferenceCallSizeLimit;
+				req.limit = getMessagesController().config.conferenceCallSizeLimit.get();
 				final int reqId = getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
 					progressDialog.dismiss();
-					if (res instanceof TL_phone.groupCall) {
-						final TL_phone.groupCall r = (TL_phone.groupCall) res;
+					if (res instanceof TLGen_phone_GroupCall) {
+						final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
 						getMessagesController().putUsers(r.users, false);
 						getMessagesController().putChats(r.chats, false);
 						if (r.participants.isEmpty()) {
@@ -1049,27 +981,27 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			openCreateCall();
 		} else if (item.object instanceof CallLogRow) {
 			CallLogRow row = (CallLogRow) item.object;
-			if (actionBar.isActionModeShowed()) {
+			if (simpleActionBar.isActionModeShowed()) {
 				addOrRemoveSelectedDialog(row.calls, (CallCell) view);
 			} else if (row.call_id != 0 && !row.calls.isEmpty()) {
 				final boolean video = row.video;
 				final HashSet<Long> participants = new HashSet<>();
-				for (TLRPC.User user : row.users) {
+				for (TLGen_User user : row.users) {
 					participants.add(user.id);
 				}
 
-				final TLRPC.TL_inputGroupCallInviteMessage inputGroupCall = new TLRPC.TL_inputGroupCallInviteMessage();
+				final TLGen_InputGroupCall_inputGroupCallInviteMessage inputGroupCall = new TLGen_InputGroupCall_inputGroupCallInviteMessage();
 				inputGroupCall.msg_id = row.calls.get(0).id;
 
 				final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
 
-				final TL_phone.getGroupCall req = new TL_phone.getGroupCall();
+				final TLMethod_phone_getGroupCall req = new TLMethod_phone_getGroupCall();
 				req.call = inputGroupCall;
-				req.limit = getMessagesController().conferenceCallSizeLimit;
+				req.limit = getMessagesController().config.conferenceCallSizeLimit.get();
 				final int reqId = getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
 					progressDialog.dismiss();
-					if (res instanceof TL_phone.groupCall) {
-						final TL_phone.groupCall r = (TL_phone.groupCall) res;
+					if (res instanceof TLGen_phone_GroupCall) {
+						final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
 						getMessagesController().putUsers(r.users, false);
 						getMessagesController().putChats(r.chats, false);
 						if (r.participants.isEmpty()) {
@@ -1115,11 +1047,12 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	public void onBecomeFullyVisible() {
 		super.onBecomeFullyVisible();
 
-		if (!hideCallTabsHintWasShown && getUserConfig().showCallsTab && MessagesController.getGlobalMainSettings().getInt("hidecallshint", 0) < 2) {
+		if (false && !hideCallTabsHintWasShown && getUserConfig().showCallsTab && MessagesController.getGlobalMainSettings().getInt("hidecallshint", 0) < 2) {
 			hideCallTabsHintView = new HintView2(getContext(), HintView2.DIRECTION_TOP);
 			hideCallTabsHintView.setDuration(3000);
 			hideCallTabsHintView.setJoint(1, -(12 + 13));
 			hideCallTabsHintView.setPadding(0, dp(4), 0, 0);
+			hideCallTabsHintView.setGlass(getBaseSimpleGlass().factory);
 			hideCallTabsHintView.setText(AndroidUtilities.replaceTags(getString(R.string.TapToHideCallsTab)));
 			// hideCallTabsHintView.setRounding(dp(12));
 			contentView.addView(hideCallTabsHintView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 80, Gravity.TOP));
@@ -1131,17 +1064,6 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		}
 	}
 
-	@Override
-	public ActionBar createActionBar(Context context) {
-		ActionBar actionBar = super.createActionBar(context);
-		actionBar.setUseContainerForTitles();
-		actionBar.createAdditionalSubTitleOverlayContainer();
-		actionBar.getAdditionalSubTitleOverlayContainer().setTranslationX(dp(4));
-		actionBar.getAdditionalSubTitleOverlayContainer().setTranslationY(-dp(2));
-		actionBar.getTitlesContainer().setTranslationX(dp(4));
-		actionBar.setAddToContainer(false);
-		return actionBar;
-	}
 
 	@SuppressLint("NotifyDataSetChanged")
     private void showDeleteAlert(boolean all) {
@@ -1185,21 +1107,21 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		showDialog(alertDialog);
 		TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
 		if (button != null) {
-			button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+			ThemeBind.textColor(button, Theme.key_text_RedBold);
 		}
 	}
 
 	private void deleteAllMessages(boolean revoke) {
-		TLRPC.TL_messages_deletePhoneCallHistory req = new TLRPC.TL_messages_deletePhoneCallHistory();
+		TLMethod_messages_deletePhoneCallHistory req = new TLMethod_messages_deletePhoneCallHistory();
 		req.revoke = revoke;
 		getConnectionsManager().sendRequest(req, (response, error) -> {
 			if (response != null) {
-				TLRPC.TL_messages_affectedFoundMessages res = (TLRPC.TL_messages_affectedFoundMessages) response;
-				TL_update.TL_updateDeleteMessages updateDeleteMessages = new TL_update.TL_updateDeleteMessages();
+				TLGen_messages_AffectedFoundMessages res = (TLGen_messages_AffectedFoundMessages) response;
+				TLGen_Update_updateDeleteMessages updateDeleteMessages = new TLGen_Update_updateDeleteMessages();
 				updateDeleteMessages.messages = res.messages;
 				updateDeleteMessages.pts = res.pts;
 				updateDeleteMessages.pts_count = res.pts_count;
-				final TLRPC.TL_updates updates = new TLRPC.TL_updates();
+				final TLGen_Updates_updates updates = new TLGen_Updates_updates();
 				updates.updates.add(updateDeleteMessages);
 				getMessagesController().processUpdates(updates, false);
 				if (res.offset != 0) {
@@ -1210,7 +1132,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	}
 
 	private void hideActionMode(boolean animated) {
-		actionBar.hideActionMode();
+		simpleActionBar.hideActionMode();
 		selectedIds.clear();
 		for (int a = 0, N = listView.getChildCount(); a < N; a++) {
 			View child = listView.getChildAt(a);
@@ -1231,30 +1153,13 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	}
 
 	private void createActionMode() {
-		if (actionBar.actionModeIsExist(null)) {
+		if (simpleActionBar.actionModeIsExist()) {
 			return;
 		}
-		final ActionBarMenu actionMode = actionBar.createActionMode();
+		final SimpleActionBarMenu actionMode = simpleActionBar.createActionMode();
 
-		if (hasMainTabs) {
-			actionModeCloseView = new ImageView(getContext());
-			actionModeCloseView.setScaleType(ImageView.ScaleType.CENTER);
-			actionModeCloseView.setImageDrawable(new BackDrawable(true));
-			actionModeCloseView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), PorterDuff.Mode.MULTIPLY));
-			actionModeCloseView.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_actionBarActionModeDefaultSelector)));
-			actionModeCloseView.setOnClickListener(v -> hideActionMode(true));
-			actionMode.addView(actionModeCloseView, LayoutHelper.createLinear(54, 54, Gravity.CENTER_VERTICAL));
-			actionModeViews.add(actionModeCloseView);
-		}
 
-		selectedDialogsCountTextView = new NumberTextView(actionMode.getContext());
-		selectedDialogsCountTextView.setTextSize(18);
-		selectedDialogsCountTextView.setTypeface(AndroidUtilities.bold());
-		selectedDialogsCountTextView.setTextColor(Theme.getColor(Theme.key_actionBarActionModeDefaultIcon));
-		actionMode.addView(selectedDialogsCountTextView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, hasMainTabs ? 18 : 72, 0, 0, 0));
-		selectedDialogsCountTextView.setOnTouchListener((v, event) -> true);
-
-		actionModeViews.add(actionMode.addItemWithWidth(delete, R.drawable.msg_delete, AndroidUtilities.dp(54), getString(R.string.Delete)));
+		actionMode.addItemWithWidth(delete, R.drawable.msg_delete, AndroidUtilities.dp(54), getString(R.string.Delete));
 	}
 
 	private boolean addOrRemoveSelectedDialog(ArrayList<TLRPC.Message> messages, CallCell cell) {
@@ -1283,7 +1188,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	private void showOrUpdateActionMode() {
 		boolean updateAnimated = false;
-		if (actionBar.isActionModeShowed()) {
+		if (simpleActionBar.isActionModeShowed()) {
 			if (selectedIds.isEmpty()) {
 				hideActionMode(true);
 				return;
@@ -1291,21 +1196,9 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			updateAnimated = true;
 		} else {
 			createActionMode();
-			actionBar.showActionMode();
-
-			AnimatorSet animatorSet = new AnimatorSet();
-			ArrayList<Animator> animators = new ArrayList<>();
-			for (int a = 0; a < actionModeViews.size(); a++) {
-				View view = actionModeViews.get(a);
-				view.setPivotY(ActionBar.getCurrentActionBarHeight() / 2f);
-				AndroidUtilities.clearDrawableAnimation(view);
-				animators.add(ObjectAnimator.ofFloat(view, View.SCALE_Y, 0.1f, 1.0f));
-			}
-			animatorSet.playTogether(animators);
-			animatorSet.setDuration(200);
-			animatorSet.start();
+			simpleActionBar.showActionMode();
 		}
-		selectedDialogsCountTextView.setNumber(selectedIds.size(), updateAnimated);
+		simpleActionBar.setActionModeCount(selectedIds.size(), updateAnimated);
 	}
 
 	private void getCalls(int max_id, final int count) {
@@ -1319,30 +1212,30 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		if (listView != null) {
 			listView.adapter.update(true);
 		}
-		TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
+		TLMethod_messages_search req = new TLMethod_messages_search();
 		req.limit = count;
-		req.peer = new TLRPC.TL_inputPeerEmpty();
-		req.filter = new TLRPC.TL_inputMessagesFilterPhoneCalls();
+		req.peer = new TLGen_InputPeer_inputPeerEmpty();
+		req.filter = new TLGen_MessagesFilter_inputMessagesFilterPhoneCalls();
 		req.q = "";
 		req.offset_id = max_id;
 		int reqId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
 			if (error == null) {
-				final TLRPC.messages_Messages msgs = (TLRPC.messages_Messages) response;
+				final TLGen_messages_Messages msgs = (TLGen_messages_Messages) response;
 				MessagesController.getInstance(currentAccount).putUsers(msgs.users, false);
 				MessagesController.getInstance(currentAccount).putChats(msgs.chats, false);
 				endReached = msgs.messages.isEmpty();
 				CallLogRow currentRow = !calls.isEmpty() ? calls.get(calls.size() - 1) : null;
 				for (int a = 0; a < msgs.messages.size(); a++) {
 					TLRPC.Message msg = msgs.messages.get(a);
-					if (msg.action == null || msg.action instanceof TLRPC.TL_messageActionHistoryClear) {
+					if (msg.action == null || msg.action instanceof TLGen_MessageAction_messageActionHistoryClear) {
 						continue;
 					}
 					long fromId = MessageObject.getFromChatId(msg);
 					long userID = fromId == getUserConfig().getClientUserId() ? msg.peer_id.user_id : fromId;
 					final Set<Long> userIds = new HashSet<>();
 					int callType = MessageObject.getFromChatId(msg) == getUserConfig().getClientUserId() ? TYPE_OUT : TYPE_IN;
-					if (msg.action instanceof TLRPC.TL_messageActionConferenceCall) {
-						final TLRPC.TL_messageActionConferenceCall action = (TLRPC.TL_messageActionConferenceCall) msg.action;
+					if (msg.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
+						final TLGen_MessageAction_messageActionConferenceCall action = (TLGen_MessageAction_messageActionConferenceCall) msg.action;
 						userIds.add(userID);
 						userIds.addAll(action.other_participants.stream().map(DialogObject::getPeerDialogId).collect(Collectors.toSet()));
 						if (callType == TYPE_IN && action.missed) {
@@ -1366,14 +1259,14 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 							sameRow.calls.add(0, msg);
 							for (long userId : userIds) {
 								boolean contains = false;
-								for (TLRPC.User user : sameRow.users) {
+								for (TLGen_User user : sameRow.users) {
 									if (userId == user.id) {
 										contains = true;
 										break;
 									}
 								}
 								if (!contains) {
-									final TLRPC.User user = getMessagesController().getUser(userId);
+									final TLGen_User user = getMessagesController().getUser(userId);
 									if (user != null) {
 										sameRow.users.add(user);
 									}
@@ -1389,7 +1282,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 							row.calls.add(msg);
 							for (long userId : userIds) {
 								if (row.users.stream().noneMatch(u -> u.id == userID)) {
-									TLRPC.User user = getMessagesController().getUser(userId);
+									TLGen_User user = getMessagesController().getUser(userId);
 									if (user != null) {
 										row.users.add(user);
 									}
@@ -1402,11 +1295,11 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 					} else {
 						userIds.add(userID);
-						TLRPC.PhoneCallDiscardReason reason = msg.action.reason;
-						if (callType == TYPE_IN && (reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed || reason instanceof TLRPC.TL_phoneCallDiscardReasonBusy)) {
+						TLGen_PhoneCallDiscardReason reason = msg.action.reason;
+						if (callType == TYPE_IN && (reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonMissed || reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonBusy)) {
 							callType = TYPE_MISSED_IN;
 						}
-						if (callType == TYPE_OUT && (reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed || reason instanceof TLRPC.TL_phoneCallDiscardReasonBusy)) {
+						if (callType == TYPE_OUT && (reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonMissed || reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonBusy)) {
 							callType = TYPE_MISSED_OUT;
 						}
 
@@ -1418,7 +1311,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 							row.calls.clear();
 							for (long userId : userIds) {
 								if (row.users.stream().noneMatch(u -> u.id == userID)) {
-									final TLRPC.User user = getMessagesController().getUser(userId);
+									final TLGen_User user = getMessagesController().getUser(userId);
 									if (user != null) {
 										row.users.add(user);
 									}
@@ -1475,7 +1368,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 				if (requestCode == 103) {
 					VoIPHelper.startCall(lastCallChat, null, null, false, getParentActivity(), CallLogActivity.this, getAccountInstance());
 				} else {
-					TLRPC.UserFull userFull = lastCallUser != null ? getMessagesController().getUserFull(lastCallUser.id) : null;
+					TLGen_UserFull userFull = lastCallUser != null ? getMessagesController().getUserFull(lastCallUser.id) : null;
 					VoIPHelper.startCall(lastCallUser, requestCode == 102, requestCode == 102 || userFull != null && userFull.video_calls_available, getParentActivity(), null, getAccountInstance());
 				}
 			} else {
@@ -1486,7 +1379,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	private static class CallLogRow {
 		public long call_id;
-		public final ArrayList<TLRPC.User> users = new ArrayList<>();
+		public final ArrayList<TLGen_User> users = new ArrayList<>();
 		public final ArrayList<TLRPC.Message> calls = new ArrayList<>();
 		public int type;
 		public boolean video;
@@ -1528,25 +1421,18 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	}
 
 	private void checkUi_listViewPadding() {
-		listView.setPadding(
-			0,
-			dp(ADDITIONAL_LIST_HEIGHT_DP) + actionBar.getMeasuredHeight() + (int) topPanelLayout.getAnimatedHeightWithPadding(dp(14)),
-			0,
-			dp(ADDITIONAL_LIST_HEIGHT_DP) + navigationBarHeight + additionNavigationBarHeight
-		);
+		BaseFragmentSimpleGlass.setListViewParams(listView, mSystemInsets.top, mSystemInsets.bottom,
+			ActionBar.getCurrentActionBarHeight() + (int) topPanelLayout.getAnimatedHeightWithPadding(dp(7)), additionNavigationBarHeight);
+
+		actionBarBackground.getLayoutParams().height = mSystemInsets.top
+			+ ActionBar.getCurrentActionBarHeight() + simpleActionBar.getExtraHeight()
+			+ (int) topPanelLayout.getAnimatedHeightWithPadding(dp(7));
+
+		// its glass 7dp under the header's buttons
+		((ViewGroup.MarginLayoutParams) topPanelLayout.getLayoutParams()).topMargin = BaseFragmentSimpleGlass.getPillGlassTop(mSystemInsets.top) - dp(14) - dp(7);
+		((ViewGroup.MarginLayoutParams) emptyView.getLayoutParams()).topMargin = mSystemInsets.top + ActionBar.getCurrentActionBarHeight();
 
 		emptyView.setPadding(0, 0, 0, navigationBarHeight + additionNavigationBarHeight);
-	}
-
-
-	private final Rect tmpClipRect = new Rect();
-	private void checkUi_listClip() {
-		if (listView.hasActiveEdgeEffects()) {
-			listView.setClipBounds(null);
-			return;
-		}
-		tmpClipRect.set(0, dp(ADDITIONAL_LIST_HEIGHT_DP) + actionBar.getMeasuredHeight(), listView.getMeasuredWidth(), listView.getMeasuredHeight() - dp(ADDITIONAL_LIST_HEIGHT_DP));
-		listView.setClipBounds(tmpClipRect);
 	}
 
 	@Override
@@ -1556,7 +1442,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	@Override
 	public boolean onBackPressed(boolean invoked) {
-		if (actionBar.isActionModeShowed()) {
+		if (simpleActionBar.isActionModeShowed()) {
 			if (invoked) hideActionMode(true);
 			return false;
 		}
@@ -1567,82 +1453,33 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 	public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-			if (listView != null) {
-				int count = listView.getChildCount();
-				for (int a = 0; a < count; a++) {
-					View child = listView.getChildAt(a);
-					if (child instanceof CallCell) {
-						CallCell cell = (CallCell) child;
-						cell.profileSearchCell.update(0);
-					}
-				}
-			}
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
-			if (actionModeCloseView != null) {
-				actionModeCloseView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), PorterDuff.Mode.MULTIPLY));
-				actionModeCloseView.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_actionBarActionModeDefaultSelector)));
-			}
-
-			if (actionBar != null) {
-				actionBar.updateColors();
-			}
-		};
-
-		themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
 //		themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-		themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-		themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-		themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-		themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-		themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
-		themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{EmptyTextProgressView.class}, new String[]{"emptyTextView1"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-		themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{EmptyTextProgressView.class}, new String[]{"emptyTextView2"}, null, null, null, Theme.key_emptyListPlaceholder));
 
 		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{LoadingCell.class}, new String[]{"progressBar"}, null, null, null, Theme.key_progressCircle));
 
-		themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
 		if (floatingButton != null) {
 			themeDescriptions.add(new ThemeDescription(floatingButton.imageView, ThemeDescription.FLAG_IMAGECOLOR, null, null, null, null, Theme.key_chats_actionIcon));
 			themeDescriptions.add(new ThemeDescription(floatingButton.imageView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_chats_actionBackground));
 			themeDescriptions.add(new ThemeDescription(floatingButton.imageView, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_chats_actionPressedBackground));
 		}
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_telegram_color_text));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, null, new Drawable[]{Theme.dialogs_verifiedCheckDrawable}, null, Theme.key_chats_verifiedCheck));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, null, new Drawable[]{Theme.dialogs_verifiedDrawable}, null, Theme.key_chats_verifiedBackground));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, Theme.dialogs_offlinePaint, null, null, Theme.key_windowBackgroundWhiteGrayText3));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, Theme.dialogs_onlinePaint, null, null, Theme.key_windowBackgroundWhiteBlueText3));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, null, new Paint[]{Theme.dialogs_namePaint[0], Theme.dialogs_namePaint[1], Theme.dialogs_searchNamePaint}, null, null, Theme.key_chats_name));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, null, new Paint[]{Theme.dialogs_nameEncryptedPaint[0], Theme.dialogs_nameEncryptedPaint[1], Theme.dialogs_searchNameEncryptedPaint}, null, null, Theme.key_chats_secretName));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{CallCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-		themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, null, new Drawable[]{greenDrawable, greenDrawable2, Theme.calllog_msgCallUpRedDrawable, Theme.calllog_msgCallDownRedDrawable}, null, Theme.key_windowBackgroundWhiteGrayText3));
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, null, new Drawable[]{redDrawable, redDrawable2, Theme.calllog_msgCallUpGreenDrawable, Theme.calllog_msgCallDownGreenDrawable}, null, Theme.key_fill_RedNormal));
-		themeDescriptions.add(new ThemeDescription(flickerLoadingView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
-		themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{ShadowSectionCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
 
-		themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
 		return themeDescriptions;
 	}
 
-	public static void showCallLinkSheet(Context context, int currentAccount, TLRPC.InputGroupCall inputGroupCall, String link, Theme.ResourcesProvider resourcesProvider, boolean withJoinButton, boolean creator) {
+	public static void showCallLinkSheet(Context context, int currentAccount, TLGen_InputGroupCall inputGroupCall, String link, Theme.ResourcesProvider resourcesProvider, boolean withJoinButton, boolean creator) {
 		final BottomSheet.Builder b = new BottomSheet.Builder(context, false, resourcesProvider, Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+		b.bottomSheet.setBackgroundColorKey(Theme.key_dialogBackground);
+		b.bottomSheet.fixNavigationBarKey(Theme.key_dialogBackground);
 
 		final String[] currentLink = new String[] { link };
 		final LinearLayout linearLayout = new LinearLayout(context);
@@ -1661,14 +1498,14 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		imageView.setScaleX(2f);
 		imageView.setScaleY(2f);
 		circle.addView(imageView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
-		circle.setBackground(Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
+		ThemeBind.fillBackground(circle, Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
 		topView.addView(circle, LayoutHelper.createFrame(80, 80, Gravity.CENTER_HORIZONTAL, 0, 12, 0, 0));
 
 		final ImageView optionsView = new ImageView(context);
 		optionsView.setScaleType(ImageView.ScaleType.CENTER);
 		optionsView.setImageResource(R.drawable.ic_ab_other);
-		optionsView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider), PorterDuff.Mode.SRC_IN));
-		optionsView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider)));
+		ThemeBind.colorFilter(optionsView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider, PorterDuff.Mode.SRC_IN);
+		ThemeBind.selectorBackground(optionsView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
 		if (creator) {
 			topView.addView(optionsView, LayoutHelper.createFrame(56, 56, Gravity.RIGHT | Gravity.TOP, 0, 0, 0, 0));
 		}
@@ -1689,7 +1526,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			formattedLink = formattedLink.substring("https://".length());
 		FrameLayout linkContainer = new FrameLayout(context);
 		ScaleStateListAnimator.apply(linkContainer, .01f, 1.2f);
-		linkContainer.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider), Theme.blendOver(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider), Theme.getColor(Theme.key_listSelector, resourcesProvider)), 12, 12));
+		ThemeBind.selectorBackground(linkContainer, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider), Theme.blendOver(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider), Theme.getColor(Theme.key_listSelector, resourcesProvider)), 12, 12), ThemeBind.of(Theme.key_windowBackgroundGray), ThemeBind.blendOver(Theme.key_windowBackgroundGray, Theme.key_listSelector), resourcesProvider);
 		linearLayout.addView(linkContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL, 16, 0, 16, 0));
 
 		LinkSpanDrawable.LinksTextView linkText = TextHelper.makeLinkTextView(context, 13, Theme.key_windowBackgroundWhiteBlackText, false, resourcesProvider);
@@ -1701,7 +1538,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		linkOptionsView.setImageDrawable(ContextCompat.getDrawable(context, R.drawable.ic_ab_other));
 		linkOptionsView.setContentDescription(LocaleController.getString(R.string.AccDescrMoreOptions));
 		linkOptionsView.setScaleType(ImageView.ScaleType.CENTER);
-		linkOptionsView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_dialogTextGray3, resourcesProvider), PorterDuff.Mode.SRC_IN));
+		ThemeBind.colorFilter(linkOptionsView, Theme.key_dialogTextGray3, resourcesProvider, PorterDuff.Mode.SRC_IN);
 		linkContainer.addView(linkOptionsView, LayoutHelper.createFrame(40, 48, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
 
 		LinearLayout buttonsLayout = new LinearLayout(context);
@@ -1743,13 +1580,13 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 				}
 			};
 			or.setGravity(Gravity.CENTER);
-			or.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+			ThemeBind.textColor(or, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
 			or.setText(" " + getString(R.string.GroupCallCreatedLinkJoinOr) + " ");
 			or.setTextSize(14);
 			linearLayout.addView(or, LayoutHelper.createLinear(190, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 28, 12, 28, 8));
 
 			final Runnable join = () -> {
-				final TLRPC.TL_inputGroupCallSlug inputGroupCallSlug = new TLRPC.TL_inputGroupCallSlug();
+				final TLGen_InputGroupCall_inputGroupCallSlug inputGroupCallSlug = new TLGen_InputGroupCall_inputGroupCallSlug();
 				final Uri uri = Uri.parse(link);
 				inputGroupCallSlug.slug = uri.getPathSegments().get(uri.getPathSegments().size() - 1);
 				VoIPHelper.joinConference(LaunchActivity.instance, currentAccount, inputGroupCallSlug, false, null);
@@ -1782,19 +1619,19 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 				.show();
 		});
 		final Runnable revoke = () -> {
-			final TL_phone.toggleGroupCallSettings req = new TL_phone.toggleGroupCallSettings();
+			final TLMethod_phone_toggleGroupCallSettings req = new TLMethod_phone_toggleGroupCallSettings();
 			req.call = inputGroupCall;
 			req.reset_invite_hash = true;
 			ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
-				if (res instanceof TLRPC.Updates) {
-					MessagesController.getInstance(currentAccount).processUpdates((TLRPC.Updates) res, false);
+				if (res instanceof TLGen_Updates) {
+					MessagesController.getInstance(currentAccount).processUpdates((TLGen_Updates) res, false);
 				}
 
-				final TL_phone.exportGroupCallInvite req2 = new TL_phone.exportGroupCallInvite();
+				final TLMethod_phone_exportGroupCallInvite req2 = new TLMethod_phone_exportGroupCallInvite();
 				req2.call = inputGroupCall;
 				ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
-					if (res2 instanceof TL_phone.exportedGroupCallInvite) {
-						final TL_phone.exportedGroupCallInvite r = (TL_phone.exportedGroupCallInvite) res2;
+					if (res2 instanceof TLGen_phone_ExportedGroupCallInvite) {
+						final TLGen_phone_ExportedGroupCallInvite r = (TLGen_phone_ExportedGroupCallInvite) res2;
 						final String newLink = r.link;
 
 						currentLink[0] = newLink;
@@ -1858,7 +1695,7 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		);
 		shareButton.setOnClickListener(v -> new ShareAlert(context, null, link, false, currentLink[0], false, resourcesProvider) {
             @Override
-            protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
+            protected void onSend(LongSparseArray<TLGen_Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
                 if (!showToast) return;
                 final String str;
                 if (dids != null && dids.size() == 1) {
@@ -1898,15 +1735,15 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			@Override
 			protected void onCallUsersSelected(HashSet<Long> users, boolean video) {
 				if (users.size() == 1) {
-					final TLRPC.User user = MessagesController.getInstance(account).getUser(users.iterator().next());
-					TLRPC.UserFull userFull = MessagesController.getInstance(account).getUserFull(user.id);
+					final TLGen_User user = MessagesController.getInstance(account).getUser(users.iterator().next());
+					TLGen_UserFull userFull = MessagesController.getInstance(account).getUserFull(user.id);
 					if (userFull == null) {
-						final TLRPC.TL_users_getFullUser req = new TLRPC.TL_users_getFullUser();
+						final TLMethod_users_getFullUser req = new TLMethod_users_getFullUser();
 						req.id = MessagesController.getInstance(account).getInputUser(user.id);
 						ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-							TLRPC.UserFull newUserFull = null;
-							if (res instanceof TLRPC.TL_users_userFull) {
-								final TLRPC.TL_users_userFull r = (TLRPC.TL_users_userFull) res;
+							TLGen_UserFull newUserFull = null;
+							if (res instanceof TLGen_users_UserFull) {
+								final TLGen_users_UserFull r = (TLGen_users_UserFull) res;
 								MessagesController.getInstance(account).putUsers(r.users, false);
 								MessagesController.getInstance(account).putChats(r.chats, false);
 								newUserFull = r.full_user;
@@ -1917,16 +1754,16 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 					}
 					VoIPHelper.startCall(user, video, userFull != null && userFull.video_calls_available, getParentActivity(), userFull, AccountInstance.getInstance(account));
 				} else {
-					final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
+					final TLMethod_phone_createConferenceCall req = new TLMethod_phone_createConferenceCall();
 					req.random_id = Utilities.random.nextInt();
 					ConnectionsManager.getInstance(account).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-						if (res instanceof TLRPC.Updates) {
-							final TLRPC.Updates updates = (TLRPC.Updates) res;
+						if (res instanceof TLGen_Updates) {
+							final TLGen_Updates updates = (TLGen_Updates) res;
 							MessagesController.getInstance(account).putUsers(updates.users, false);
 							MessagesController.getInstance(account).putChats(updates.chats, false);
 
-							TLRPC.GroupCall groupCall = null;
-							for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
+							TLGen_GroupCall groupCall = null;
+							for (TLGen_Update_updateGroupCall u : findUpdatesAndRemove(updates, TLGen_Update_updateGroupCall.class)) {
 								groupCall = u.call;
 							}
 
@@ -1934,19 +1771,19 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 								return;
 							}
 							if (groupCall != null) {
-								final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
+								final TLGen_InputGroupCall_inputGroupCall inputGroupCall = new TLGen_InputGroupCall_inputGroupCall();
 								inputGroupCall.id = groupCall.id;
 								inputGroupCall.access_hash = groupCall.access_hash;
 								VoIPHelper.joinConference(LaunchActivity.instance, account, inputGroupCall, video, groupCall, users);
 							}
-						} else if (res instanceof TL_phone.groupCall) {
-							final TL_phone.groupCall r = (TL_phone.groupCall) res;
+						} else if (res instanceof TLGen_phone_GroupCall) {
+							final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
 							MessagesController.getInstance(account).putUsers(r.users, false);
 							MessagesController.getInstance(account).putChats(r.chats, false);
 							if (LaunchActivity.instance == null) {
 								return;
 							}
-							final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
+							final TLGen_InputGroupCall_inputGroupCall inputGroupCall = new TLGen_InputGroupCall_inputGroupCall();
 							inputGroupCall.id = r.call.id;
 							inputGroupCall.access_hash = r.call.access_hash;
 							VoIPHelper.joinConference(LaunchActivity.instance, account, inputGroupCall, video, r.call, users);
@@ -1966,41 +1803,41 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		final AlertDialog progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
 		progressDialog.showDelayed(500);
 
-		final TL_phone.createConferenceCall req = new TL_phone.createConferenceCall();
+		final TLMethod_phone_createConferenceCall req = new TLMethod_phone_createConferenceCall();
 		req.random_id = Utilities.random.nextInt();
 		ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-			if (res instanceof TLRPC.Updates) {
-				TLRPC.Updates updates = (TLRPC.Updates) res;
+			if (res instanceof TLGen_Updates) {
+				TLGen_Updates updates = (TLGen_Updates) res;
 				MessagesController.getInstance(currentAccount).putUsers(updates.users, false);
 				MessagesController.getInstance(currentAccount).putChats(updates.chats, false);
 
-				TLRPC.GroupCall groupCall = null;
-				for (TL_update.TL_updateGroupCall u : findUpdatesAndRemove(updates, TL_update.TL_updateGroupCall.class)) {
+				TLGen_GroupCall groupCall = null;
+				for (TLGen_Update_updateGroupCall u : findUpdatesAndRemove(updates, TLGen_Update_updateGroupCall.class)) {
 					groupCall = u.call;
 				}
 				progressDialog.dismiss();
 				if (groupCall != null) {
-					final TLRPC.TL_inputGroupCall inputGroupCall = new TLRPC.TL_inputGroupCall();
+					final TLGen_InputGroupCall_inputGroupCall inputGroupCall = new TLGen_InputGroupCall_inputGroupCall();
 					inputGroupCall.id = groupCall.id;
 					inputGroupCall.access_hash = groupCall.access_hash;
 					showCallLinkSheet(context, currentAccount, inputGroupCall, groupCall.invite_link, resourceProvider, true, true);
 
 					AndroidUtilities.runOnUIThread(done);
 				}
-			} else if (res instanceof TL_phone.groupCall) {
-				final TL_phone.groupCall r = (TL_phone.groupCall) res;
+			} else if (res instanceof TLGen_phone_GroupCall) {
+				final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
 				MessagesController.getInstance(currentAccount).putUsers(r.users, false);
 				MessagesController.getInstance(currentAccount).putChats(r.chats, false);
 
-				final TL_phone.exportGroupCallInvite req2 = new TL_phone.exportGroupCallInvite();
-				req2.call = new TLRPC.TL_inputGroupCall();
+				final TLMethod_phone_exportGroupCallInvite req2 = new TLMethod_phone_exportGroupCallInvite();
+				req2.call = new TLGen_InputGroupCall_inputGroupCall();
 				req2.call.id = r.call.id;
 				req2.call.access_hash = r.call.access_hash;
 				ConnectionsManager.getInstance(currentAccount).sendRequest(req2, (res2, err2) -> AndroidUtilities.runOnUIThread(() -> {
-					if (res2 instanceof TL_phone.exportedGroupCallInvite) {
+					if (res2 instanceof TLGen_phone_ExportedGroupCallInvite) {
 						progressDialog.dismiss();
 
-						final TL_phone.exportedGroupCallInvite r2 = (TL_phone.exportedGroupCallInvite) res2;
+						final TLGen_phone_ExportedGroupCallInvite r2 = (TLGen_phone_ExportedGroupCallInvite) res2;
 						showCallLinkSheet(context, currentAccount, req2.call, r2.link, resourceProvider, true, true);
 					} else {
 						progressDialog.dismiss();
@@ -2015,25 +1852,6 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 		}));
 	}
 
-	private void showItemOptions() {
-		ItemOptions io = ItemOptions.makeOptions(this, otherItem);
-		// io.setColors(getThemedColor(Theme.key_actionBarDefaultTitle), getThemedColor(Theme.key_actionBarDefaultTitle));
-		io.setDimAlpha(0x08);
-		if (getUserConfig().showCallsTab) {
-			io.add(R.drawable.msg_archive_hide, getString(R.string.HideCallTab), () -> {
-				setCallsTabVisible(false);
-				final BulletinFactory factory = hasMainTabs ? BulletinFactory.global() : BulletinFactory.of(CallLogActivity.this);
-				factory.createSimpleBulletin(R.raw.contact_check, AndroidUtilities.replaceTags(getString(R.string.GroupCallTabWasHiddenTitle)), getString(R.string.UndoNoCaps), Bulletin.DURATION_PROLONG, true, () -> {
-					setCallsTabVisible(true);
-				}).setDuration(Bulletin.DURATION_PROLONG).show();
-			});
-		}
-		io.add(R.drawable.msg_delete, getString(R.string.DeleteAllCalls), true, () -> showDeleteAlert(true));
-
-		io.show();
-		io.setTranslationY(-dp(64));
-	}
-
 	private void setCallsTabVisible(boolean visible) {
 		if (visible == getUserConfig().showCallsTab) {
 			return;
@@ -2041,6 +1859,9 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 		getUserConfig().setShowCallsTab(visible);
 		listView.adapter.update(true);
+		if (otherItem != null) {
+			otherItem.setSubItemShown(hide_calls_tab, getMessagesController().callsTabShown());
+		}
 		NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.callTabsVisibleToggled);
 	}
 
@@ -2048,42 +1869,25 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 
 	/* Blur */
 
-	private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
-	private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlassFrosted;
-	private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlass;
-	private final @NonNull BlurredBackgroundSourceColor iBlur3SourceColor;
-	private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryLiquidGlass;
-
-	private IBlur3Capture iBlur3Capture;
-	private boolean iBlur3Invalidated;
-
-	private final ArrayList<RectF> iBlur3Positions = new ArrayList<>();
-	private final RectF iBlur3PositionActionBar = new RectF();
-	private final RectF iBlur3PositionMainTabs = new RectF(); {
-		iBlur3Positions.add(iBlur3PositionActionBar);
-		iBlur3Positions.add(iBlur3PositionMainTabs);
-	}
-
-	private void blur3_InvalidateBlur() {
-		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
-			return;
-		}
-
-		final int additionalList = dp(48) + (int) topPanelLayout.getAnimatedHeightWithPadding(dp(7));
-		final int mainTabBottom = fragmentView.getMeasuredHeight() - navigationBarHeight - dp(DialogsActivity.MAIN_TABS_MARGIN);
-		final int mainTabTop = mainTabBottom - dp(DialogsActivity.MAIN_TABS_HEIGHT);
-
-		iBlur3PositionActionBar.set(0, -additionalList, fragmentView.getMeasuredWidth(), actionBar.getMeasuredHeight() + additionalList);
-		iBlur3PositionMainTabs.set(0, mainTabTop, fragmentView.getMeasuredWidth(), mainTabBottom);
-		iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
-
-		scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, hasMainTabs ? 2 : 1);
-		scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+	@Nullable
+	@Override
+	protected RecyclerListView getListViewForSimpleGlass() {
+		return listView;
 	}
 
 	@Override
-	public BlurredBackgroundSourceRenderNode getGlassSource() {
-		return iBlur3SourceGlass;
+	public GlassSourceRenderNode getGlassSource() {
+		return getBaseSimpleGlass().getGlassSource();
+	}
+
+	@Override
+	public GlassSourceRenderNode getFrostedGlassSource() {
+		return getBaseSimpleGlass().getFrostedGlassSource();
+	}
+
+	@Override
+	protected boolean useFadeDrawableForActionBar() {
+		return false;
 	}
 
 	@Override
@@ -2095,4 +1899,59 @@ public class CallLogActivity extends BaseFragment implements NotificationCenter.
 			scrollHelper.scrollToPosition(0, 0, false, true);
 		}
 	}
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        if (listView != null) {
+        	int count = listView.getChildCount();
+        	for (int a = 0; a < count; a++) {
+        		View child = listView.getChildAt(a);
+        		if (child instanceof CallCell) {
+        			CallCell cell = (CallCell) child;
+        			cell.profileSearchCell.update(0);
+        		}
+        	}
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_windowBackgroundGrayShadow);
+        keys.add(Theme.key_fill_RedNormal);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText3);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_chats_secretName);
+        keys.add(Theme.key_chats_name);
+        keys.add(Theme.key_windowBackgroundWhiteBlueText3);
+        keys.add(Theme.key_chats_verifiedBackground);
+        keys.add(Theme.key_chats_verifiedCheck);
+        keys.add(Theme.key_telegram_color_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_emptyListPlaceholder);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
+    }
 }

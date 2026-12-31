@@ -17,14 +17,15 @@ import android.util.SparseIntArray;
 
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.NativeByteBuffer;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLMethod;
+import org.telegram.tlgen.*;
 
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 
 public class FileUploadOperation {
 
@@ -38,13 +39,17 @@ public class FileUploadOperation {
     private boolean nextPartFirst;
     private int operationGuid;
     private static final int minUploadChunkSize = 128;
+    // Big files use the largest part the server accepts: each part costs roughly fixed time on the server.
+    private static final int minUploadChunkSizeBig = 512;
     private static final int minUploadChunkSlowNetworkSize = 32;
     private static final int initialRequestsCount = 8;
     private static final int initialRequestsSlowNetworkCount = 1;
-    private static final int maxUploadingKBytes = 1024 * 2;
+    private static final int maxUploadingKBytes = 1024 * 8;
     private static final int maxUploadingSlowNetworkKBytes = 32;
 
     private int maxRequestsCount;
+    private int uploadConnectionsCount = 4;
+    private final int[] uploadRequestsPerConnection = new int[ConnectionsManager.UploadConnectionsCountPremium];
     private int uploadChunkSize = 64 * 1024;
     private boolean slowNetwork;
     private ArrayList<byte[]> freeRequestIvs;
@@ -85,9 +90,11 @@ public class FileUploadOperation {
     protected long lastProgressUpdateTime;
 
     public volatile boolean caughtPremiumFloodWait;
+    // The speed-limit toast skips its hourly throttle once per large file (FileLoader.PREMIUM_FLOOD_WAIT_FORCE_SIZE).
+    public boolean premiumFloodWaitForced;
 
     public interface FileUploadOperationDelegate {
-        void didFinishUploadingFile(FileUploadOperation operation, TLRPC.InputFile inputFile, TLRPC.InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv);
+        void didFinishUploadingFile(FileUploadOperation operation, TLGen_InputFile inputFile, TLGen_InputEncryptedFile inputEncryptedFile, byte[] key, byte[] iv);
         void didFailedUploadingFile(FileUploadOperation operation);
         void didChangedUploadProgress(FileUploadOperation operation, long uploadedSize, long totalSize);
     }
@@ -103,6 +110,10 @@ public class FileUploadOperation {
 
     public long getTotalFileSize() {
         return totalFileSize;
+    }
+
+    public long getKnownSize() {
+        return Math.max(totalFileSize, estimatedSize);
     }
 
     public void setDelegate(FileUploadOperationDelegate fileUploadOperationDelegate) {
@@ -124,7 +135,20 @@ public class FileUploadOperation {
             for (int a = 0, count = (slowNetwork ? initialRequestsSlowNetworkCount : initialRequestsCount); a < count; a++) {
                 startUploadRequest();
             }
+            startUploadRequests();
         });
+    }
+
+    // Keeps the whole budget in flight. Parts used to be added one per answer, plus one per
+    // socket write, which is rarely reported, so uploads stayed at the initial request count.
+    private void startUploadRequests() {
+        while (state == 1 && currentUploadRequetsCount < maxRequestsCount) {
+            int count = currentUploadRequetsCount;
+            startUploadRequest();
+            if (currentUploadRequetsCount == count) {
+                break;
+            }
+        }
     }
 
     protected void onNetworkChanged(final boolean slow) {
@@ -153,6 +177,7 @@ public class FileUploadOperation {
                 iv = null;
                 ivChange = null;
                 currentUploadRequetsCount = 0;
+                Arrays.fill(uploadRequestsPerConnection, 0);
                 lastSavedPartNum = 0;
                 uploadFirstPartLater = false;
                 cachedResults.clear();
@@ -270,7 +295,7 @@ public class FileUploadOperation {
             return;
         }
 
-        final TLObject finalRequest;
+        final TLMethod<?> finalRequest;
         final int currentRequestPartNum;
 
         final int currentRequestBytes;
@@ -305,11 +330,11 @@ public class FileUploadOperation {
                     isBigFile = true;
                 }
 
-                long maxUploadParts = MessagesController.getInstance(currentAccount).uploadMaxFileParts;
+                long maxUploadParts = MessagesController.getInstance(currentAccount).config.uploadMaxFileParts.get();
                 if (AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() && totalFileSize > FileLoader.DEFAULT_MAX_FILE_SIZE) {
-                    maxUploadParts = MessagesController.getInstance(currentAccount).uploadMaxFilePartsPremium;
+                    maxUploadParts = MessagesController.getInstance(currentAccount).config.uploadMaxFilePartsPremium.get();
                 }
-                uploadChunkSize = (int) Math.max(slowNetwork ? minUploadChunkSlowNetworkSize : minUploadChunkSize, (totalFileSize + 1024L * maxUploadParts - 1) / (1024L * maxUploadParts));
+                uploadChunkSize = (int) Math.max(slowNetwork ? minUploadChunkSlowNetworkSize : isBigFile ? minUploadChunkSizeBig : minUploadChunkSize, (totalFileSize + 1024L * maxUploadParts - 1) / (1024L * maxUploadParts));
                 if (1024 % uploadChunkSize != 0) {
                     int chunkSize = 64;
                     while (uploadChunkSize > chunkSize) {
@@ -318,6 +343,8 @@ public class FileUploadOperation {
                     uploadChunkSize = chunkSize;
                 }
                 maxRequestsCount = Math.max(1, (slowNetwork ? maxUploadingSlowNetworkKBytes : maxUploadingKBytes) / uploadChunkSize);
+                // TDLib uploads premium files over 8 sessions.
+                uploadConnectionsCount = AccountInstance.getInstance(currentAccount).getUserConfig().isPremium() ? ConnectionsManager.UploadConnectionsCountPremium : 4;
 
                 if (isEncrypted) {
                     freeRequestIvs = new ArrayList<>(maxRequestsCount);
@@ -502,7 +529,7 @@ public class FileUploadOperation {
                 currentRequestIv = null;
             }
             if (isBigFile) {
-                TLRPC.TL_upload_saveBigFilePart req = new TLRPC.TL_upload_saveBigFilePart();
+                TLMethod_upload_saveBigFilePart req = new TLMethod_upload_saveBigFilePart();
                 req.file_part = currentRequestPartNum = currentPartNum;
                 req.file_id = currentFileId;
                 if (estimatedSize != 0) {
@@ -513,7 +540,7 @@ public class FileUploadOperation {
                 req.bytes = sendBuffer;
                 finalRequest = req;
             } else {
-                TLRPC.TL_upload_saveFilePart req = new TLRPC.TL_upload_saveFilePart();
+                TLMethod_upload_saveFilePart req = new TLMethod_upload_saveFilePart();
                 req.file_part = currentRequestPartNum = currentPartNum;
                 req.file_id = currentFileId;
                 req.bytes = sendBuffer;
@@ -543,14 +570,26 @@ public class FileUploadOperation {
         if (slowNetwork) {
             connectionType = ConnectionsManager.ConnectionTypeUpload;
         } else {
-            connectionType = ConnectionsManager.ConnectionTypeUpload | ((requestNumFinal % 4) << 16);
+            // Like TDLib's SessionMultiProxy: the connection with the fewest parts in flight, so a slow
+            // connection gets fewer parts instead of every Nth one holding up the whole upload.
+            int connectionNum = requestNumFinal % uploadConnectionsCount;
+            for (int a = 1; a < uploadConnectionsCount; a++) {
+                int num = (requestNumFinal + a) % uploadConnectionsCount;
+                if (uploadRequestsPerConnection[num] < uploadRequestsPerConnection[connectionNum]) {
+                    connectionNum = num;
+                }
+            }
+            connectionType = ConnectionsManager.ConnectionTypeUpload | (connectionNum << 16);
         }
+        final int requestConnectionNum = connectionType >> 16;
+        uploadRequestsPerConnection[requestConnectionNum]++;
         long time = System.currentTimeMillis();
         int[] requestToken = new int[1];
         requestToken[0] = ConnectionsManager.getInstance(currentAccount).sendRequest(finalRequest, (response, error) -> {
             if (currentOperationGuid != operationGuid) {
                 return;
             }
+            uploadRequestsPerConnection[requestConnectionNum]--;
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("debug_uploading: " + " response reqId " + requestToken[0] + " time" + uploadingFilePath);
             }
@@ -573,7 +612,7 @@ public class FileUploadOperation {
             }
             requestTokens.delete(requestNumFinal);
             AndroidUtilities.runOnUIThread(() -> uiRequestTokens.remove((Integer) requestToken[0]));
-            if (response instanceof TLRPC.TL_boolTrue) {
+            if (TLGen_Bool.boolTrue.is(response)) {
                 if (state != 1) {
                     return;
                 }
@@ -589,11 +628,11 @@ public class FileUploadOperation {
                 if (isLastPart && currentUploadRequetsCount == 0 && state == 1) {
                     state = 3;
                     if (key == null) {
-                        TLRPC.InputFile result;
+                        TLGen_InputFile result;
                         if (isBigFile) {
-                            result = new TLRPC.TL_inputFileBig();
+                            result = new TLGen_InputFile_inputFileBig();
                         } else {
-                            result = new TLRPC.TL_inputFile();
+                            result = new TLGen_InputFile_inputFile();
                             result.md5_checksum = "";
                         }
                         result.parts = currentPartNum;
@@ -602,11 +641,11 @@ public class FileUploadOperation {
                         delegate.didFinishUploadingFile(FileUploadOperation.this, result, null, null, null);
                         cleanup();
                     } else {
-                        TLRPC.InputEncryptedFile result;
+                        TLGen_InputEncryptedFile result;
                         if (isBigFile) {
-                            result = new TLRPC.TL_inputEncryptedFileBigUploaded();
+                            result = new TLGen_InputEncryptedFile_inputEncryptedFileBigUploaded();
                         } else {
-                            result = new TLRPC.TL_inputEncryptedFileUploaded();
+                            result = new TLGen_InputEncryptedFile_inputEncryptedFileUploaded();
                             result.md5_checksum = "";
                         }
                         result.parts = currentPartNum;
@@ -663,7 +702,7 @@ public class FileUploadOperation {
                         }
                         saveInfoTimes++;
                     }
-                    startUploadRequest();
+                    startUploadRequests();
                 }
             } else {
                 state = 4;
@@ -671,9 +710,7 @@ public class FileUploadOperation {
                 cleanup();
             }
         }, null, () -> Utilities.stageQueue.postRunnable(() -> {
-            if (currentUploadRequetsCount < maxRequestsCount) {
-                startUploadRequest();
-            }
+            startUploadRequests();
         }), forceSmallFile ? ConnectionsManager.RequestFlagCanCompress : 0, ConnectionsManager.DEFAULT_DATACENTER_ID, connectionType, true);
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("debug_uploading: " + " send reqId " + requestToken[0] + " " + uploadingFilePath + " file_part=" + currentRequestPartNum + " isBig=" + isBigFile + " file_id=" + currentFileId);

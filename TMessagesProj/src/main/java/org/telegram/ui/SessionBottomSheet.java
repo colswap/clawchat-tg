@@ -26,12 +26,12 @@ import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RLottieImageView;
@@ -39,11 +39,11 @@ import org.telegram.ui.Components.Switch;
 
 public class SessionBottomSheet extends BottomSheet {
 
-    TLRPC.TL_authorization session;
+    TLGen_Authorization session;
     BaseFragment parentFragment;
     RLottieImageView imageView;
 
-    public SessionBottomSheet(BaseFragment fragment, TLRPC.TL_authorization session, boolean isCurrentSession, Callback callback) {
+    public SessionBottomSheet(BaseFragment fragment, TLGen_Authorization session, boolean isCurrentSession, Callback callback) {
         super(fragment.getParentActivity(), false);
         setOpenNoDelay(true);
         Context context = fragment.getParentActivity();
@@ -71,12 +71,12 @@ public class SessionBottomSheet extends BottomSheet {
         TextView nameView = new TextView(context);
         nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         nameView.setTypeface(AndroidUtilities.bold());
-        nameView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.textColor(nameView, Theme.key_windowBackgroundWhiteBlackText);
         nameView.setGravity(Gravity.CENTER);
         linearLayout.addView(nameView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 21, 12, 21, 0));
 
         TextView timeView = new TextView(context);
-        timeView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(timeView, Theme.key_windowBackgroundWhiteGrayText);
         timeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         timeView.setGravity(Gravity.CENTER);
         linearLayout.addView(timeView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 21, 4, 21, 21));
@@ -114,18 +114,29 @@ public class SessionBottomSheet extends BottomSheet {
         stringBuilder.append(" ").append(session.app_version);
         applicationItemView.valueText.setText(stringBuilder);
         Drawable drawable = ContextCompat.getDrawable(context, R.drawable.menu_devices).mutate();
-        drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
+        ThemeBind.drawableColorFilter(applicationItemView.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
         applicationItemView.iconView.setImageDrawable(drawable);
         applicationItemView.descriptionText.setText(LocaleController.getString(R.string.Application));
 
         linearLayout.addView(applicationItemView);
 
         ItemView prevItem = applicationItemView;
+        if (session.sim_bind_primary) {
+            ItemView simItemView = new ItemView(context, false);
+            simItemView.valueText.setText(LocaleController.getString(R.string.SimBindSessionPrimary));
+            drawable = ContextCompat.getDrawable(context, R.drawable.msg_policy).mutate();
+            ThemeBind.drawableColorFilter(simItemView.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
+            simItemView.iconView.setImageDrawable(drawable);
+            simItemView.descriptionText.setText(LocaleController.getString(R.string.SimBindSessionPrimaryInfo));
+            linearLayout.addView(simItemView);
+            prevItem.needDivider = true;
+            prevItem = simItemView;
+        }
         if (session.country.length() != 0) {
             ItemView locationItemView = new ItemView(context, false);
             locationItemView.valueText.setText(session.country);
             drawable = ContextCompat.getDrawable(context, R.drawable.msg_location).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
+            ThemeBind.drawableColorFilter(locationItemView.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
             locationItemView.iconView.setImageDrawable(drawable);
             locationItemView.descriptionText.setText(LocaleController.getString(R.string.Location));
 
@@ -142,7 +153,7 @@ public class SessionBottomSheet extends BottomSheet {
                     return true;
                 }
             });
-            locationItemView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+            ThemeBind.selectorBackground(locationItemView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2), null, ThemeBind.of(Theme.key_listSelector));
 
             linearLayout.addView(locationItemView);
             if (prevItem != null) {
@@ -155,7 +166,7 @@ public class SessionBottomSheet extends BottomSheet {
             ItemView locationItemView = new ItemView(context, false);
             locationItemView.valueText.setText(session.ip);
             drawable = ContextCompat.getDrawable(context, R.drawable.msg_language).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
+            ThemeBind.drawableColorFilter(locationItemView.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
             locationItemView.iconView.setImageDrawable(drawable);
             locationItemView.descriptionText.setText(LocaleController.getString(R.string.IpAddress));
 
@@ -174,7 +185,7 @@ public class SessionBottomSheet extends BottomSheet {
                 }
             });
 
-            locationItemView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2));
+            ThemeBind.selectorBackground(locationItemView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 2), null, ThemeBind.of(Theme.key_listSelector));
 
             linearLayout.addView(locationItemView);
 
@@ -188,10 +199,10 @@ public class SessionBottomSheet extends BottomSheet {
             ItemView acceptSecretChats = new ItemView(context, true);
             acceptSecretChats.valueText.setText(LocaleController.getString(R.string.AcceptSecretChats));
             drawable = ContextCompat.getDrawable(context, R.drawable.msg_secret).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
+            ThemeBind.drawableColorFilter(acceptSecretChats.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
             acceptSecretChats.iconView.setImageDrawable(drawable);
             acceptSecretChats.switchView.setChecked(!session.encrypted_requests_disabled, false);
-            acceptSecretChats.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 7));
+            ThemeBind.selectorBackground(acceptSecretChats, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 7), null, ThemeBind.of(Theme.key_listSelector));
             acceptSecretChats.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
@@ -213,10 +224,10 @@ public class SessionBottomSheet extends BottomSheet {
             ItemView acceptCalls = new ItemView(context, true);
             acceptCalls.valueText.setText(LocaleController.getString(R.string.AcceptCalls));
             drawable = ContextCompat.getDrawable(context, R.drawable.msg_calls).mutate();
-            drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.SRC_IN));
+            ThemeBind.drawableColorFilter(acceptCalls.iconView, drawable, Theme.key_windowBackgroundWhiteGrayIcon, PorterDuff.Mode.SRC_IN);
             acceptCalls.iconView.setImageDrawable(drawable);
             acceptCalls.switchView.setChecked(!session.call_requests_disabled, false);
-            acceptCalls.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 7));
+            ThemeBind.selectorBackground(acceptCalls, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector), 7), null, ThemeBind.of(Theme.key_listSelector));
             acceptCalls.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
@@ -241,8 +252,8 @@ public class SessionBottomSheet extends BottomSheet {
             buttonTextView.setTypeface(AndroidUtilities.bold());
             buttonTextView.setText(LocaleController.getString(R.string.TerminateSession));
 
-            buttonTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-            buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)));
+            ThemeBind.textColor(buttonTextView, Theme.key_featuredStickers_buttonText);
+            ThemeBind.selectorBackground(buttonTextView, Theme.createSimpleSelectorRoundRectDrawable(dp(24), Theme.getColor(Theme.key_chat_attachAudioBackground), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)), ThemeBind.of(Theme.key_chat_attachAudioBackground), ThemeBind.alpha(Theme.key_windowBackgroundWhite, 120));
 
             linearLayout.addView(buttonTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, 0, 16, 15, 16, 16));
 
@@ -265,7 +276,7 @@ public class SessionBottomSheet extends BottomSheet {
                     fragment.showDialog(alertDialog);
                     TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                        ThemeBind.textColor(button, Theme.key_text_RedBold);
                     }
                 }
             });
@@ -276,16 +287,16 @@ public class SessionBottomSheet extends BottomSheet {
         setCustomView(scrollView);
     }
 
-    private boolean acceptCallsEnabled(TLRPC.TL_authorization session) {
+    private boolean acceptCallsEnabled(TLGen_Authorization session) {
         return session.api_id != 22;
     }
 
-    private boolean secretChatsEnabled(TLRPC.TL_authorization session) {
+    private boolean secretChatsEnabled(TLGen_Authorization session) {
         return session.api_id != 2040 && session.api_id != 2496;
     }
 
     private void uploadSessionSettings() {
-        TL_account.changeAuthorizationSettings req = new TL_account.changeAuthorizationSettings();
+        TLMethod_account_changeAuthorizationSettings req = new TLMethod_account_changeAuthorizationSettings();
         req.encrypted_requests_disabled = session.encrypted_requests_disabled;
         req.call_requests_disabled = session.call_requests_disabled;
         req.flags = 1 | 2;
@@ -307,34 +318,35 @@ public class SessionBottomSheet extends BottomSheet {
 
     }
 
-    private void setAnimation(TLRPC.TL_authorization session, RLottieImageView imageView) {
+    private void setAnimation(TLGen_Authorization session, RLottieImageView imageView) {
         String platform = session.platform.toLowerCase();
         if (platform.isEmpty()) {
             platform = session.system_version.toLowerCase();
         }
         String deviceModel = session.device_model.toLowerCase();
+        final boolean web = (!platform.contains("android") && !platform.contains("ios")) || (session.app_name != null && session.app_name.toLowerCase().contains("web"));
         int iconId;
         int colorKey, colorKey2;
         boolean animation = true;
 
 
-        if (deviceModel.contains("safari")) {
+        if (web && deviceModel.contains("safari")) {
             iconId = R.raw.safari_30;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("edge")) {
+        } else if (web && deviceModel.contains("edge")) {
             iconId = R.raw.edge_30;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("chrome")) {
+        } else if (web && deviceModel.contains("chrome")) {
             iconId = R.raw.chrome_30;
             colorKey = Theme.key_avatar_backgroundPink;
             colorKey2 = Theme.key_avatar_background2Pink;
-        } else if (deviceModel.contains("firefox")) {
+        } else if (web && deviceModel.contains("firefox")) {
             iconId = R.raw.firefox_30;
             colorKey = Theme.key_avatar_backgroundRed;
             colorKey2 = Theme.key_avatar_background2Red;
-        } else if (deviceModel.contains("opera") || deviceModel.contains("firefox") || deviceModel.contains("vivaldi")) {
+        } else if (web && (deviceModel.contains("opera") || deviceModel.contains("firefox") || deviceModel.contains("vivaldi"))) {
             animation = false;
             if (deviceModel.contains("opera")) {
                 iconId = R.drawable.device_web_opera;
@@ -381,7 +393,7 @@ public class SessionBottomSheet extends BottomSheet {
             }
         }
 
-        imageView.setBackground(Theme.createCircleDrawable(dp(42), Theme.getColor(colorKey)));
+        ThemeBind.fillBackground(imageView, Theme.createCircleDrawable(dp(42), Theme.getColor(colorKey)), ThemeBind.of(colorKey));
 //        imageView.setBackground(new SessionCell.CircleGradientDrawable(AndroidUtilities.dp(42), Theme.getColor(colorKey), Theme.getColor(colorKey2)));
         if (animation) {
             int[] colors = new int[]{0x000000, Theme.getColor(colorKey)};
@@ -412,13 +424,13 @@ public class SessionBottomSheet extends BottomSheet {
             valueText = new TextView(context);
             valueText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
             valueText.setGravity(Gravity.LEFT);
-            valueText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(valueText, Theme.key_windowBackgroundWhiteBlackText);
             linearLayout.addView(valueText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, needSwitch ? 64 : 0, 0));
 
             descriptionText = new TextView(context);
             descriptionText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             descriptionText.setGravity(Gravity.LEFT);
-            descriptionText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+            ThemeBind.textColor(descriptionText, Theme.key_windowBackgroundWhiteGrayText);
             linearLayout.addView(descriptionText, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 4, needSwitch ? 64 : 0, 0));
             setPadding(0, dp(4), 0, dp(4));
 
@@ -450,7 +462,7 @@ public class SessionBottomSheet extends BottomSheet {
     }
 
     public interface Callback {
-        void onSessionTerminated(TLRPC.TL_authorization session);
+        void onSessionTerminated(TLGen_Authorization session);
     }
 
     @Override

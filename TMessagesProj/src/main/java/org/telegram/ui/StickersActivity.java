@@ -57,13 +57,15 @@ import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Business.QuickRepliesController;
 import org.telegram.ui.Cells.FeaturedStickerSetCell2;
@@ -82,7 +84,6 @@ import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EmojiPacksAlert;
 import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.NumberTextView;
 import org.telegram.ui.Components.Premium.PremiumFeatureBottomSheet;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ReorderingBulletinLayout;
@@ -95,6 +96,7 @@ import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -113,11 +115,10 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
     private UniversalRecyclerView listView;
     @SuppressWarnings("FieldCanBeLocal")
     private LinearLayoutManager layoutManager;
-    private NumberTextView selectedCountTextView;
     private TrendingStickersAlert trendingStickersAlert;
 
     private ArrayList<TLRPC.TL_messages_stickerSet> sets;
-    private ArrayList<TLRPC.StickerSetCovered> featured;
+    private ArrayList<TLGen_StickerSetCovered> featured;
     private final List<Long> loadingFeaturedStickerSets = new ArrayList<>();
 
     private ActionBarMenuItem archiveMenuItem;
@@ -153,9 +154,9 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
     ArrayList<TLRPC.TL_messages_stickerSet> frozenEmojiPacks;
 
     private ArrayList<TLRPC.TL_messages_stickerSet> emojiPacks;
-    private ArrayList<TLRPC.StickerSetCovered> getFeaturedSets() {
+    private ArrayList<TLGen_StickerSetCovered> getFeaturedSets() {
         final MediaDataController mediaDataController = MediaDataController.getInstance(currentAccount);
-        ArrayList<TLRPC.StickerSetCovered> featuredStickerSets;
+        ArrayList<TLGen_StickerSetCovered> featuredStickerSets;
         if (currentType == TYPE_EMOJIPACKS) {
             featuredStickerSets = new ArrayList<>(mediaDataController.getFeaturedEmojiSets());
             for (int i = 0; i < featuredStickerSets.size(); ++i) {
@@ -185,12 +186,12 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             MediaDataController.getInstance(currentAccount).checkStickers(TYPE_EMOJIPACKS);
         } else if (currentType == MediaDataController.TYPE_FEATURED_EMOJIPACKS) {
             MediaDataController.getInstance(currentAccount).checkFeaturedEmoji();
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.featuredEmojiDidLoad);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.featuredEmojiDidLoad);
         }
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.stickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.archivedStickersCountDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.featuredStickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.stickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.archivedStickersCountDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.featuredStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.currentUserPremiumStatusChanged);
         return true;
     }
 
@@ -208,17 +209,22 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
 
     @SuppressLint("ClickableViewAccessibility")
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonDrawable(new BackDrawable(false));
-        actionBar.setAllowOverlayTitle(true);
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonDrawable(new BackDrawable(false));
         if (currentType == TYPE_IMAGE) {
-            actionBar.setTitle(getString(R.string.StickersName));
+            simpleActionBar.setTitle(getString(R.string.StickersName));
         } else if (currentType == TYPE_MASK) {
-            actionBar.setTitle(getString(R.string.Masks));
+            simpleActionBar.setTitle(getString(R.string.Masks));
         } else if (currentType == TYPE_EMOJIPACKS) {
-            actionBar.setTitle(getString(R.string.Emoji));
+            simpleActionBar.setTitle(getString(R.string.Emoji));
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -232,14 +238,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         });
 
 
-        ActionBarMenu actionMode = actionBar.createActionMode();
-        selectedCountTextView = new NumberTextView(actionMode.getContext());
-        selectedCountTextView.setTextSize(18);
-        selectedCountTextView.setTypeface(AndroidUtilities.bold());
-        selectedCountTextView.setTextColor(Theme.getColor(Theme.key_actionBarActionModeDefaultIcon));
-        actionMode.addView(selectedCountTextView, LayoutHelper.createLinear(0, LayoutHelper.MATCH_PARENT, 1.0f, 72, 0, 0, 0));
-        selectedCountTextView.setOnTouchListener((v, event) -> true);
-
+        SimpleActionBarMenu actionMode = simpleActionBar.createActionMode();
         shareMenuItem = actionMode.addItemWithWidth(MENU_SHARE, R.drawable.msg_share, dp(54));
         archiveMenuItem = actionMode.addItemWithWidth(MENU_ARCHIVE, R.drawable.msg_archive, dp(54));
         deleteMenuItem = actionMode.addItemWithWidth(MENU_DELETE, R.drawable.msg_delete, dp(54));
@@ -253,12 +252,11 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
         listView.setSections();
-        actionBar.setAdaptiveBackground(listView);
         listView.setFocusable(true);
+        listView.setSectionsDrawBackground(true);
         listView.setTag(7);
         listView.listenReorder(this::whenReordered);
         layoutManager = new LinearLayoutManager(context) {
@@ -278,6 +276,10 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         return fragmentView;
     }
 
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
 
     @Override
     public boolean onBackPressed(boolean invoked) {
@@ -356,11 +358,11 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
 
         if (currentType == TYPE_IMAGE) {
             featuredRow = items.size();
-            items.add(UItem.asButton(ID_FEATURED, R.drawable.msg2_trending, getString(R.string.FeaturedStickers), featuredCount > 0 ? formatNumber(featuredCount, ',') : ""));
+            items.add(UItem.asSettingsCell(ID_FEATURED, R.drawable.msg2_trending, getString(R.string.FeaturedStickers), featuredCount > 0 ? formatNumber(featuredCount, ',') : ""));
             if (archivedCount > 0) {
                 archivedRow = items.size();
                 if (currentType == TYPE_IMAGE) {
-                    items.add(UItem.asButton(ID_ARCHIVED, R.drawable.msg2_archived_stickers, getString(R.string.ArchivedStickers), formatNumber(archivedCount, ',')));
+                    items.add(UItem.asSettingsCell(ID_ARCHIVED, R.drawable.msg2_archived_stickers, getString(R.string.ArchivedStickers), formatNumber(archivedCount, ',')));
                 } else {
                     items.add(UItem.asButton(ID_ARCHIVED, getString(currentType == TYPE_EMOJIPACKS ? R.string.ArchivedEmojiPacks : R.string.ArchivedMasks), formatNumber(archivedCount, ',')));
                 }
@@ -371,7 +373,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             if (archivedCount > 0) {
                 archivedRow = items.size();
                 if (currentType == TYPE_IMAGE) {
-                    items.add(UItem.asButton(ID_ARCHIVED, R.drawable.msg2_archived_stickers, getString(R.string.ArchivedStickers), formatNumber(archivedCount, ',')));
+                    items.add(UItem.asSettingsCell(ID_ARCHIVED, R.drawable.msg2_archived_stickers, getString(R.string.ArchivedStickers), formatNumber(archivedCount, ',')));
                 } else {
                     items.add(UItem.asButton(ID_ARCHIVED, getString(currentType == TYPE_EMOJIPACKS ? R.string.ArchivedEmojiPacks : R.string.ArchivedMasks), formatNumber(archivedCount, ',')));
                 }
@@ -437,7 +439,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             }
 
             items.add(UItem.asHeader(getString(currentType == TYPE_EMOJIPACKS ? R.string.FeaturedEmojiPacks : R.string.FeaturedStickers)));
-            for (TLRPC.StickerSetCovered set : featured) {
+            for (TLGen_StickerSetCovered set : featured) {
                 final UItem featuredItem =
                     FeaturedStickerSetCell2.Factory.of(set)
                         .setClickCallback(this::onFeaturedAddClick)
@@ -464,8 +466,8 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                     return;
                 }
                 if (set.set != null && set.set.emojis) {
-                    final ArrayList<TLRPC.InputStickerSet> inputs = new ArrayList<>();
-                    final TLRPC.TL_inputStickerSetID inputId = new TLRPC.TL_inputStickerSetID();
+                    final ArrayList<TLGen_InputStickerSet> inputs = new ArrayList<>();
+                    final TLGen_InputStickerSet_inputStickerSetID inputId = new TLGen_InputStickerSet_inputStickerSetID();
                     inputId.id = set.set.id;
                     inputId.access_hash = set.set.access_hash;
                     inputs.add(inputId);
@@ -478,13 +480,13 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             }
             return;
         }
-        if (item.object instanceof TLRPC.StickerSetCovered) {
-            final TLRPC.StickerSetCovered set = (TLRPC.StickerSetCovered) item.object;
-            final TLRPC.TL_inputStickerSetID inputStickerSetID = new TLRPC.TL_inputStickerSetID();
+        if (item.object instanceof TLGen_StickerSetCovered) {
+            final TLGen_StickerSetCovered set = (TLGen_StickerSetCovered) item.object;
+            final TLGen_InputStickerSet_inputStickerSetID inputStickerSetID = new TLGen_InputStickerSet_inputStickerSetID();
             inputStickerSetID.id = set.set.id;
             inputStickerSetID.access_hash = set.set.access_hash;
             if (currentType == TYPE_EMOJIPACKS) {
-                final ArrayList<TLRPC.InputStickerSet> inputStickerSets = new ArrayList<>(1);
+                final ArrayList<TLGen_InputStickerSet> inputStickerSets = new ArrayList<>(1);
                 inputStickerSets.add(inputStickerSetID);
                 showDialog(new EmojiPacksAlert(StickersActivity.this, getParentActivity(), getResourceProvider(), inputStickerSets));
             } else {
@@ -524,13 +526,13 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             case ID_FEATURED:
             case ID_SHOW_MORE_FEATURED:
                 if (currentType == TYPE_EMOJIPACKS) {
-                    ArrayList<TLRPC.InputStickerSet> inputStickerSets = new ArrayList<>();
-                    List<TLRPC.StickerSetCovered> featuredStickerSets = getFeaturedSets();
+                    ArrayList<TLGen_InputStickerSet> inputStickerSets = new ArrayList<>();
+                    List<TLGen_StickerSetCovered> featuredStickerSets = getFeaturedSets();
                     if (featuredStickerSets != null) {
                         for (int i = 0; featuredStickerSets != null && i < featuredStickerSets.size(); ++i) {
-                            TLRPC.StickerSetCovered set = featuredStickerSets.get(i);
+                            TLGen_StickerSetCovered set = featuredStickerSets.get(i);
                             if (set != null && set.set != null) {
-                                TLRPC.TL_inputStickerSetID inputStickerSet = new TLRPC.TL_inputStickerSetID();
+                                TLGen_InputStickerSet_inputStickerSetID inputStickerSet = new TLGen_InputStickerSet_inputStickerSetID();
                                 inputStickerSet.id = set.set.id;
                                 inputStickerSet.access_hash = set.set.access_hash;
                                 inputStickerSets.add(inputStickerSet);
@@ -542,12 +544,12 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                 } else {
                     TrendingStickersLayout.Delegate trendingDelegate = new TrendingStickersLayout.Delegate() {
                         @Override
-                        public void onStickerSetAdd(TLRPC.StickerSetCovered stickerSet, boolean primary) {
+                        public void onStickerSetAdd(TLGen_StickerSetCovered stickerSet, boolean primary) {
                             MediaDataController.getInstance(currentAccount).toggleStickerSet(getParentActivity(), stickerSet, 2, StickersActivity.this, false, false);
                         }
 
                         @Override
-                        public void onStickerSetRemove(TLRPC.StickerSetCovered stickerSet) {
+                        public void onStickerSetRemove(TLGen_StickerSetCovered stickerSet) {
                             MediaDataController.getInstance(currentAccount).toggleStickerSet(getParentActivity(), stickerSet, 0, StickersActivity.this, false, false);
                         }
                     };
@@ -608,7 +610,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         MediaDataController.getInstance(currentAccount).calcNewHash(currentType);
         activeReorderingRequests++;
 
-        final TLRPC.TL_messages_reorderStickerSets req = new TLRPC.TL_messages_reorderStickerSets();
+        final TLMethod_messages_reorderStickerSets req = new TLMethod_messages_reorderStickerSets();
         req.masks = currentType == TYPE_MASK;
         req.emojis = currentType == TYPE_EMOJIPACKS;
         for (int a = 0; a < sets.size(); a++) {
@@ -673,8 +675,8 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             return;
 
         if (cell.addButtonView == view) {
-            final ArrayList<TLRPC.StickerSetCovered> featured = getMediaDataController().getFeaturedEmojiSets();
-            TLRPC.StickerSetCovered covered = null;
+            final ArrayList<TLGen_StickerSetCovered> featured = getMediaDataController().getFeaturedEmojiSets();
+            TLGen_StickerSetCovered covered = null;
             for (int i = 0; i < featured.size(); ++i) {
                 if (set.set.id == featured.get(i).set.id) {
                     covered = featured.get(i);
@@ -696,7 +698,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
 
     private void onFeaturedAddClick(View view) {
         final FeaturedStickerSetCell2 cell = (FeaturedStickerSetCell2) view.getParent();
-        final TLRPC.StickerSetCovered pack = cell.getStickerSet();
+        final TLGen_StickerSetCovered pack = cell.getStickerSet();
         if (loadingFeaturedStickerSets.contains(pack.set.id)) {
             return;
         }
@@ -747,7 +749,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                         cell.getValueBackupImageView().setImageDrawable(drawable);
                     } catch (Exception e) {}
                 } else {
-                    final TLRPC.TL_availableReaction availableReaction = MediaDataController.getInstance(currentAccount).getReactionsMap().get(reaction);
+                    final TLGen_AvailableReaction availableReaction = MediaDataController.getInstance(currentAccount).getReactionsMap().get(reaction);
                     if (availableReaction != null) {
                         final SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(availableReaction.static_icon.thumbs, Theme.key_windowBackgroundGray, 1.0f);
                         cell.getValueBackupImageView().getImageReceiver().setImage(ImageLocation.getForDocument(availableReaction.center_icon), "100_100_lastreactframe", svgThumb, "webp", availableReaction, 1);
@@ -782,12 +784,12 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
 
     private void checkActionMode() {
         final int selectedCount = getSelectedCount();
-        final boolean actionModeShowed = actionBar.isActionModeShowed();
+        final boolean actionModeShowed = simpleActionBar.isActionModeShowed();
         if (selectedCount > 0) {
             checkActionModeIcons();
-            selectedCountTextView.setNumber(selectedCount, actionModeShowed);
+            simpleActionBar.setActionModeCount(selectedCount, actionModeShowed);
             if (!actionModeShowed) {
-                actionBar.showActionMode();
+                simpleActionBar.showActionMode();
                 listView.allowReorder(true);
                 if (!SharedConfig.stickersReorderingHintUsed && currentType != MediaDataController.TYPE_EMOJIPACKS) {
                     SharedConfig.setStickersReorderingHintUsed(true);
@@ -796,7 +798,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                 }
             }
         } else if (actionModeShowed) {
-            actionBar.hideActionMode();
+            simpleActionBar.hideActionMode();
             listView.allowReorder(false);
             sendReorder();
         }
@@ -861,7 +863,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             emojiPacks.add(set);
         }
     }
-    private void checkPack(TLRPC.StickerSetCovered covered) {
+    private void checkPack(TLGen_StickerSetCovered covered) {
         if (covered == null) {
             return;
         }
@@ -881,15 +883,15 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
             emojiPacks.add(convertFeatured(covered));
         }
     }
-    private TLRPC.TL_messages_stickerSet convertFeatured(TLRPC.StickerSetCovered covered) {
+    private TLRPC.TL_messages_stickerSet convertFeatured(TLGen_StickerSetCovered covered) {
         if (covered == null) {
             return null;
         }
         TLRPC.TL_messages_stickerSet stickerSet = new TLRPC.TL_messages_stickerSet();
         stickerSet.set = covered.set;
-        if (covered instanceof TLRPC.TL_stickerSetFullCovered) {
-            stickerSet.documents = ((TLRPC.TL_stickerSetFullCovered) covered).documents;
-            stickerSet.packs = ((TLRPC.TL_stickerSetFullCovered) covered).packs;
+        if (covered instanceof TLGen_StickerSetCovered_stickerSetFullCovered) {
+            stickerSet.documents = ((TLGen_StickerSetCovered_stickerSetFullCovered) covered).documents;
+            stickerSet.packs = ((TLGen_StickerSetCovered_stickerSetFullCovered) covered).packs;
         } else {
             stickerSet.documents = covered.covers;
         }
@@ -975,7 +977,7 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
                     if (which == MENU_DELETE) {
                         TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
                         if (button != null) {
-                            button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                            ThemeBind.textColor(button, Theme.key_text_RedBold);
                         }
                     }
                     break;
@@ -1017,38 +1019,16 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{StickerSetCell.class, TextSettingsCell.class, TextCheckCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_AM_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarActionModeDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_AM_BACKGROUND, null, null, null, null, Theme.key_actionBarActionModeDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_AM_TOPBACKGROUND, null, null, null, null, Theme.key_actionBarActionModeDefaultTop));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_AM_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarActionModeDefaultSelector));
-        themeDescriptions.add(new ThemeDescription(selectedCountTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_actionBarActionModeDefaultIcon));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrack));
         themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextCheckCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_switchTrackChecked));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LINKCOLOR, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteLinkText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextSettingsCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerSetCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerSetCell.class}, new String[]{"valueTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText2));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_USEBACKGROUNDDRAWABLE | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, new Class[]{StickerSetCell.class}, new String[]{"optionsButton"}, null, null, null, Theme.key_stickers_menuSelector));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerSetCell.class}, new String[]{"optionsButton"}, null, null, null, Theme.key_stickers_menu));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{StickerSetCell.class}, new String[]{"reorderButton"}, null, null, null, Theme.key_stickers_menu));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKBOX, new Class[]{StickerSetCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_windowBackgroundWhite));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKBOXCHECK, new Class[]{StickerSetCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
 
@@ -1064,9 +1044,25 @@ public class StickersActivity extends BaseFragment implements NotificationCenter
         return true;
     }
 
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
     @Override
-    public void onInsets(int left, int top, int right, int bottom) {
-        listView.setPadding(0, 0, 0, bottom);
-        listView.setClipToPadding(false);
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_stickers_menu);
+        keys.add(Theme.key_stickers_menuSelector);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText2);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteValueText);
+        keys.add(Theme.key_windowBackgroundWhiteLinkText);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarActionModeDefaultSelector);
+        keys.add(Theme.key_actionBarActionModeDefaultIcon);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

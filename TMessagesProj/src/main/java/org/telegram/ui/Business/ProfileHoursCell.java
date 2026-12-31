@@ -23,9 +23,9 @@ import android.widget.TextView;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.ClickableAnimatedTextView;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
@@ -81,7 +81,7 @@ public class ProfileHoursCell extends LinearLayout {
                 labelText[i] = new TextView(context);
                 labelText[i].setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
                 labelText[i].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
-                labelText[i].setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+                ThemeBind.textColor(labelText[i], Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
                 line.addView(labelText[i], LayoutHelper.createFrameRelatively(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.START | Gravity.TOP, 0, 33, 0, 10));
 
                 todayTimeTextContainer2 = new LinearLayout(context);
@@ -92,7 +92,7 @@ public class ProfileHoursCell extends LinearLayout {
                 for (int a = 0; a < 2; ++a) {
                     timeText[i][a] = new TextView(context);
                     timeText[i][a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                    timeText[i][a].setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+                    ThemeBind.textColor(timeText[i][a], Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
                     timeText[i][a].setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
                     todayTimeTextContainer.addView(timeText[i][a], LayoutHelper.createFrameRelatively(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, 0, 20, 0));
                 }
@@ -100,7 +100,7 @@ public class ProfileHoursCell extends LinearLayout {
                 for (int a = 0; a < 2; ++a) {
                     labelTimeText[a] = new TextView(context);
                     labelTimeText[a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                    labelTimeText[a].setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+                    ThemeBind.textColor(labelTimeText[a], Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
                     labelTimeText[a].setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
                     todayTimeTextContainer.addView(labelTimeText[a], LayoutHelper.createFrameRelatively(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, 0, 20, 0));
                 }
@@ -110,7 +110,7 @@ public class ProfileHoursCell extends LinearLayout {
                 arrowView.setScaleX(0.6f);
                 arrowView.setScaleY(0.6f);
                 arrowView.setImageResource(R.drawable.arrow_more);
-                arrowView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider), PorterDuff.Mode.SRC_IN));
+                ThemeBind.colorFilter(arrowView, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider, PorterDuff.Mode.SRC_IN);
                 todayTimeTextContainer.addView(arrowView, LayoutHelper.createFrameRelatively(20, 20, Gravity.CENTER_VERTICAL | Gravity.END));
 
                 todayTimeTextContainer2.addView(todayTimeTextContainer, LayoutHelper.createLinearRelatively(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
@@ -136,7 +136,7 @@ public class ProfileHoursCell extends LinearLayout {
 
                 labelText[i] = new TextView(context);
                 labelText[i].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                labelText[i].setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+                ThemeBind.textColor(labelText[i], Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
                 labelText[i].setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
 
                 FrameLayout timeTextContainer = new FrameLayout(context);
@@ -144,7 +144,7 @@ public class ProfileHoursCell extends LinearLayout {
                 for (int a = 0; a < 2; ++a) {
                     timeText[i][a] = new TextView(context);
                     timeText[i][a].setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                    timeText[i][a].setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+                    ThemeBind.textColor(timeText[i][a], Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
                     timeText[i][a].setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
                     timeTextContainer.addView(timeText[i][a], LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
                 }
@@ -182,7 +182,7 @@ public class ProfileHoursCell extends LinearLayout {
     private boolean firstAfterAttach = true;
     private boolean needDivider;
     private boolean expanded;
-    public void set(TL_account.TL_businessWorkHours value, boolean expanded, boolean showInMyTimezone, boolean divider) {
+    public void set(TLGen_BusinessWorkHours value, boolean expanded, boolean showInMyTimezone, boolean divider) {
         this.expanded = expanded;
         this.needDivider = divider;
 
@@ -196,7 +196,7 @@ public class ProfileHoursCell extends LinearLayout {
         todayTimeTextContainer2.setTranslationX(is24x7 ? dp(11) : 0);
 
         TimezonesController timezonesController = TimezonesController.getInstance(UserConfig.selectedAccount);
-        TLRPC.TL_timezone timezone = timezonesController.findTimezone(value.timezone_id);
+        TLGen_Timezone timezone = timezonesController.findTimezone(value.timezone_id);
 
         Calendar calendar = Calendar.getInstance();
         int currentUtcOffset = calendar.getTimeZone().getOffset(System.currentTimeMillis()) / 1000;
@@ -233,18 +233,18 @@ public class ProfileHoursCell extends LinearLayout {
         }
         firstAfterAttach = false;
 
-        ArrayList<TL_account.TL_businessWeeklyOpen> weekly_open = new ArrayList<>(value.weekly_open);
+        ArrayList<TLGen_BusinessWeeklyOpen> weekly_open = new ArrayList<>(value.weekly_open);
         ArrayList<OpeningHoursActivity.Period>[] localDays = OpeningHoursActivity.getDaysHours(weekly_open);
 
         int nowWeekday = (7 + calendar.get(Calendar.DAY_OF_WEEK) - 2) % 7;
         int nowHours = calendar.get(Calendar.HOUR_OF_DAY);
         int nowMinutes = calendar.get(Calendar.MINUTE);
 
-        ArrayList<TL_account.TL_businessWeeklyOpen> adapted_weekly_open = OpeningHoursActivity.adaptWeeklyOpen(value.weekly_open, utcOffset);
+        ArrayList<TLGen_BusinessWeeklyOpen> adapted_weekly_open = OpeningHoursActivity.adaptWeeklyOpen(value.weekly_open, utcOffset);
         boolean open_now = false;
         int nowPeriodTime = nowMinutes + nowHours * 60 + nowWeekday * (24 * 60);
         for (int i = 0; i < adapted_weekly_open.size(); ++i) {
-            TL_account.TL_businessWeeklyOpen weeklyPeriod = adapted_weekly_open.get(i);
+            TLGen_BusinessWeeklyOpen weeklyPeriod = adapted_weekly_open.get(i);
             if (
                 nowPeriodTime >= weeklyPeriod.start_minute && nowPeriodTime <= weeklyPeriod.end_minute ||
                 nowPeriodTime + (7 * 24 * 60) >= weeklyPeriod.start_minute && nowPeriodTime + (7 * 24 * 60) <= weeklyPeriod.end_minute ||
@@ -257,7 +257,7 @@ public class ProfileHoursCell extends LinearLayout {
         ArrayList<OpeningHoursActivity.Period>[] myDays = OpeningHoursActivity.getDaysHours(adapted_weekly_open);
 
         textView.setText(getString(open_now ? R.string.BusinessHoursProfileNowOpen : R.string.BusinessHoursProfileNowClosed));
-        textView.setTextColor(Theme.getColor(open_now ? Theme.key_avatar_nameInMessageGreen : Theme.key_text_RedRegular, resourcesProvider));
+        ThemeBind.textColor(textView, open_now ? Theme.key_avatar_nameInMessageGreen : Theme.key_text_RedRegular, resourcesProvider);
 
         int lastTodayLinesHeight = todayLinesHeight;
         int lastTodayLinesCount = todayLinesCount;
@@ -283,7 +283,7 @@ public class ProfileHoursCell extends LinearLayout {
                     if (i == 0 && !open_now && k == 1) {
                         int opensPeriodTime = -1;
                         for (int j = 0; j < adapted_weekly_open.size(); ++j) {
-                            TL_account.TL_businessWeeklyOpen weekly = adapted_weekly_open.get(j);
+                            TLGen_BusinessWeeklyOpen weekly = adapted_weekly_open.get(j);
                             if (nowPeriodTime < weekly.start_minute) {
                                 opensPeriodTime = weekly.start_minute;
                                 break;
@@ -386,13 +386,13 @@ public class ProfileHoursCell extends LinearLayout {
             cell.setId(item.id);
             cell.setOnTimezoneSwitchClick(item.clickCallback);
             cell.set(
-                (TL_account.TL_businessWorkHours) item.object,
+                (TLGen_BusinessWorkHours) item.object,
                 item.locked, item.accent,
                 divider
             );
         }
 
-        public static UItem of(int id, TL_account.TL_businessWorkHours value, boolean expanded, boolean showInMyTimezone, View.OnClickListener onTimezoneClick) {
+        public static UItem of(int id, TLGen_BusinessWorkHours value, boolean expanded, boolean showInMyTimezone, View.OnClickListener onTimezoneClick) {
             final UItem item = UItem.ofFactory(Factory.class);
             item.id = id;
             item.object = value;

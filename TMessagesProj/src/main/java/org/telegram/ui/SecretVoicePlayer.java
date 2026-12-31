@@ -14,19 +14,16 @@ import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
-import android.graphics.Insets;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
-import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SurfaceTexture;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.Layout;
 import android.view.Gravity;
@@ -35,16 +32,16 @@ import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-import com.google.android.exoplayer2.ExoPlayer;
+import androidx.media3.exoplayer.ExoPlayer;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BuildVars;
@@ -58,9 +55,10 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.AudioVisualizerDrawable;
@@ -73,8 +71,10 @@ import org.telegram.ui.Components.ThanosEffect;
 import org.telegram.ui.Components.TimerParticles;
 import org.telegram.ui.Components.VideoPlayer;
 import org.telegram.ui.Stories.recorder.HintView2;
+import org.telegram.utils.roundvideo.RoundVideoEffect;
 
 import java.io.File;
+import java.util.Collections;
 
 public class SecretVoicePlayer extends Dialog {
 
@@ -85,7 +85,7 @@ public class SecretVoicePlayer extends Dialog {
 
     private ThanosEffect thanosEffect;
 
-    private final Rect insets = new Rect();
+    private Insets insets = Insets.NONE;
     private Bitmap blurBitmap;
     private BitmapShader blurBitmapShader;
     private Paint blurBitmapPaint;
@@ -105,6 +105,8 @@ public class SecretVoicePlayer extends Dialog {
     public SecretVoicePlayer(Context context) {
         super(context, R.style.TransparentDialog);
         this.context = context;
+
+        AndroidUtilities.enableEdgeToEdge(getWindow());
 
         windowView = new FrameLayout(context) {
             @Override
@@ -159,9 +161,12 @@ public class SecretVoicePlayer extends Dialog {
                 if (child == textureView) {
                     canvas.save();
 
-                    clipPath.rewind();
-                    clipPath.addCircle(myCell.getX() + rect.centerX(), myCell.getY() + rect.centerY(), rect.width() / 2f, Path.Direction.CW);
-                    canvas.clipPath(clipPath);
+                    // A round with display metadata comes out of the player already masked.
+                    if (roundVideoEffect == null) {
+                        clipPath.rewind();
+                        clipPath.addCircle(myCell.getX() + rect.centerX(), myCell.getY() + rect.centerY(), rect.width() / 2f, Path.Direction.CW);
+                        canvas.clipPath(clipPath);
+                    }
                     canvas.clipRect(0, AndroidUtilities.lerp(clipTop, 0, openProgress), getWidth(), AndroidUtilities.lerp(clipBottom, getHeight(), openProgress));
                     canvas.translate(
                         - textureView.getX(),
@@ -187,28 +192,12 @@ public class SecretVoicePlayer extends Dialog {
         containerView.setClipToPadding(false);
         windowView.addView(containerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
 
-        if (Build.VERSION.SDK_INT >= 21) {
-            windowView.setFitsSystemWindows(true);
-            windowView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-                @NonNull
-                @Override
-                public WindowInsets onApplyWindowInsets(@NonNull View v, @NonNull WindowInsets insets) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        Insets r = insets.getInsets(WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemBars());
-                        SecretVoicePlayer.this.insets.set(r.left, r.top, r.right, r.bottom);
-                    } else {
-                        SecretVoicePlayer.this.insets.set(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-                    }
-                    containerView.setPadding(SecretVoicePlayer.this.insets.left, SecretVoicePlayer.this.insets.top, SecretVoicePlayer.this.insets.right, SecretVoicePlayer.this.insets.bottom);
-                    windowView.requestLayout();
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        return WindowInsets.CONSUMED;
-                    } else {
-                        return insets.consumeSystemWindowInsets();
-                    }
-                }
-            });
-        }
+        ViewCompat.setOnApplyWindowInsetsListener(windowView, (v, i) -> {
+            insets = AndroidUtilities.getDefaultWindowInsets(i, false);
+            containerView.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+            windowView.requestLayout();
+            return WindowInsetsCompat.CONSUMED;
+        });
 
         if (SharedConfig.raiseToListen) {
             earListener = new EarListener(context);
@@ -251,21 +240,16 @@ public class SecretVoicePlayer extends Dialog {
         params.flags &= ~WindowManager.LayoutParams.FLAG_DIM_BEHIND;
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
         params.flags |= WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
-        if (Build.VERSION.SDK_INT >= 21) {
-            params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
-                WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
-                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS |
-                WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
-        }
+        params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN |
+            WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR |
+            WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS |
+            WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION;
         if (!BuildVars.DEBUG_PRIVATE_VERSION) {
             params.flags |= WindowManager.LayoutParams.FLAG_SECURE;
             AndroidUtilities.logFlagSecure();
         }
         params.flags |= WindowManager.LayoutParams.FLAG_FULLSCREEN;
         params.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
-        if (Build.VERSION.SDK_INT >= 28) {
-            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        }
         window.setAttributes(params);
 
         windowView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_FULLSCREEN);
@@ -309,6 +293,9 @@ public class SecretVoicePlayer extends Dialog {
             hintView.setTranslationX(AndroidUtilities.lerp(tx, dtx, openProgress));
             hintView.setTranslationY(AndroidUtilities.lerp(ty, dty, openProgress));
         }
+        if (textureView != null) {
+            containerView.invalidate();
+        }
     }
 
     private Theme.ResourcesProvider resourcesProvider;
@@ -319,6 +306,7 @@ public class SecretVoicePlayer extends Dialog {
     private boolean renderedFirstFrame;
     private final RectF rect = new RectF();
     private boolean isRound;
+    private RoundVideoEffect roundVideoEffect;
 
     private float clipTop = 0, clipBottom = 0;
 
@@ -376,6 +364,7 @@ public class SecretVoicePlayer extends Dialog {
                 private boolean setRect = false;
                 final RectF fromRect = new RectF();
                 final RectF toRect = new RectF();
+                final RectF lastRect = new RectF();
 
                 private RadialGradient radialGradient;
                 private Paint radialPaint;
@@ -398,6 +387,11 @@ public class SecretVoicePlayer extends Dialog {
                         }
 
                         AndroidUtilities.lerp(fromRect, toRect, openProgress, rect);
+                        if (!lastRect.equals(rect)) {
+                            // textureView is drawn by containerView before this cell, using rect
+                            lastRect.set(rect);
+                            containerView.invalidate();
+                        }
                         setImageCoords(rect.left, rect.top, rect.width(), rect.height());
                         getPhotoImage().setRoundRadius((int) rect.width());
 
@@ -585,6 +579,10 @@ public class SecretVoicePlayer extends Dialog {
                 return;
             }
             player = new VideoPlayer();
+            roundVideoEffect = isRound ? RoundVideoEffect.forMessage(cell.getMessageObject(), file) : null;
+            if (roundVideoEffect != null) {
+                player.setVideoEffects(Collections.singletonList(roundVideoEffect));
+            }
             player.setDelegate(new VideoPlayer.VideoPlayerDelegate() {
                 @Override
                 public void onStateChanged(boolean playWhenReady, int playbackState) {
@@ -611,17 +609,8 @@ public class SecretVoicePlayer extends Dialog {
                     AndroidUtilities.runOnUIThread(() -> {
                         renderedFirstFrame = true;
                         myCell.invalidate();
+                        containerView.invalidate();
                     });
-                }
-
-                @Override
-                public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
-
-                }
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
                 }
             });
             if (audioVisualizerDrawable != null) {
@@ -659,12 +648,12 @@ public class SecretVoicePlayer extends Dialog {
                 String name = "";
                 long did = messageObject.getDialogId();
                 if (did > 0) {
-                    TLRPC.User user = MessagesController.getInstance(messageObject.currentAccount).getUser(did);
+                    TLGen_User user = MessagesController.getInstance(messageObject.currentAccount).getUser(did);
                     if (user != null) {
                         name = UserObject.getFirstName(user);
                     }
                 } else {
-                    TLRPC.Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-did);
+                    TLGen_Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-did);
                     if (chat != null) {
                         name = chat.title;
                     }
@@ -794,7 +783,7 @@ public class SecretVoicePlayer extends Dialog {
             backDialog.show();
             TextView button = (TextView) backDialog.getButton(DialogInterface.BUTTON_NEGATIVE);
             if (button != null) {
-                button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                ThemeBind.textColor(button, Theme.key_text_RedBold);
             }
             return;
         }

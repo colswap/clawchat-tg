@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.EmojiData;
 import org.telegram.messenger.FileLoader;
@@ -30,6 +31,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.Cells.ChatActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
@@ -40,6 +42,7 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.StickerSetBulletinLayout;
 import org.telegram.ui.Components.StickersAlert;
 import org.telegram.ui.Stories.StoryReactionWidgetView;
+import org.telegram.utils.json.SafeJson;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -110,9 +113,9 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
     public void onAttachedToWindow() {
         attached = true;
         checkStickerPack();
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.diceStickersDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.onEmojiInteractionsReceived);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.updateInterfaces);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.diceStickersDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.onEmojiInteractionsReceived);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
         for (int i = 0; i < drawingObjects.size(); i++) {
             drawingObjects.get(i).imageReceiver.onAttachedToWindow();
             if (drawingObjects.get(i).genericEffect != null) {
@@ -163,7 +166,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 stickersMap.put(set.documents.get(i).id, set.documents.get(i));
             }
             for (int i = 0; i < set.packs.size(); i++) {
-                TLRPC.TL_stickerPack pack = set.packs.get(i);
+                TLGen_StickerPack pack = set.packs.get(i);
                 if (!excludeEmojiFromPack.contains(pack.emoticon) && pack.documents.size() > 0) {
                     supportedEmoji.add(pack.emoticon);
                     ArrayList<TLRPC.Document> stickers = new ArrayList<>();
@@ -198,12 +201,12 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 return;
             }
             long dialogId = (long) args[0];
-            TLRPC.TL_sendMessageEmojiInteraction action = (TLRPC.TL_sendMessageEmojiInteraction) args[1];
+            TLGen_SendMessageAction_sendMessageEmojiInteraction action = (TLGen_SendMessageAction_sendMessageEmojiInteraction) args[1];
             if (dialogId == this.dialogId && supportedEmoji.contains(action.emoticon)) {
                 int messageId = action.msg_id;
                 if (action.interaction.data != null) {
                     try {
-                        JSONObject jsonObject = new JSONObject(action.interaction.data);
+                        JSONObject jsonObject = SafeJson.parseObject(action.interaction.data);
                         JSONArray array = jsonObject.getJSONArray("a");
                         for (int i = 0; i < array.length(); i++) {
                             JSONObject actionObject = array.getJSONObject(i);
@@ -637,7 +640,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                     if (Bulletin.getVisibleBulletin() != null && Bulletin.getVisibleBulletin().hash == messageObject.getId()) {
                         return false;
                     }
-                    TLRPC.InputStickerSet inputStickerSet = messageObject.getInputStickerSet();
+                    TLGen_InputStickerSet inputStickerSet = messageObject.getInputStickerSet();
                     TLRPC.TL_messages_stickerSet stickerSet = null;
                     if (inputStickerSet.short_name != null) {
                         stickerSet = MediaDataController.getInstance(currentAccount).getStickerSetByName(inputStickerSet.short_name);
@@ -646,7 +649,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                         stickerSet = MediaDataController.getInstance(currentAccount).getStickerSetById(inputStickerSet.id);
                     }
                     if (stickerSet == null) {
-                        TLRPC.TL_messages_getStickerSet req = new TLRPC.TL_messages_getStickerSet();
+                        TLMethod_messages_getStickerSet req = new TLMethod_messages_getStickerSet();
                         req.stickerset = inputStickerSet;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             showStickerSetBulletin((TLRPC.TL_messages_stickerSet) response, messageObject);
@@ -662,8 +665,8 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 TLRPC.Document document = null;
                 TLRPC.VideoSize videoSize = null;
                 if (isMessageEffect) {
-                    TLRPC.TL_availableEffect effect = messageObject.getEffect();
-                    TLRPC.messages_AvailableEffects effects = MessagesController.getInstance(currentAccount).getAvailableEffects();
+                    TLGen_AvailableEffect effect = messageObject.getEffect();
+                    TLGen_messages_AvailableEffects effects = MessagesController.getInstance(currentAccount).getAvailableEffects();
                     if (effects == null) {
                         return false;
                     }
@@ -728,6 +731,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                 drawingObject.isOut = isOutOwner;
                 drawingObject.imageReceiver.setAllowStartAnimation(true);
                 drawingObject.imageReceiver.setAllowLottieVibration(sendTap);
+                final boolean pcache = SharedConfig.getDevicePerformanceClass() <= SharedConfig.PERFORMANCE_CLASS_AVERAGE || !BuildVars.DEBUG_VERSION;
                 int w;
                 if (videoSize == null) {
                     w = getFilterWidth();
@@ -739,7 +743,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                     ImageLocation imageLocation = ImageLocation.getForDocument(document);
                     drawingObject.imageReceiver.setUniqKeyPrefix(currentIndex + "_" + drawingObject.messageId + "_");
 
-                    drawingObject.imageReceiver.setImage(imageLocation, w + "_" + w + "_pcache", null, "tgs", set, 1);
+                    drawingObject.imageReceiver.setImage(imageLocation, w + "_" + w + (pcache ? "_pcache" : ""), null, "tgs", set, 1);
                     drawingObject.imageReceiver.setDelegate(new ImageReceiver.ImageReceiverDelegate() {
                         @Override
                         public void didSetImage(ImageReceiver imageReceiver, boolean set, boolean thumb, boolean memCache) {
@@ -769,7 +773,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
                         drawingObject.imageReceiver.setUniqKeyPrefix(currentIndex + "_" + drawingObject.messageId + "_");
                     }
                     drawingObject.document = document;
-                    drawingObject.imageReceiver.setImage(ImageLocation.getForDocument(videoSize, document), w + "_" + w + "_pcache", null, "tgs", set, 1);
+                    drawingObject.imageReceiver.setImage(ImageLocation.getForDocument(videoSize, document), w + "_" + w + (pcache ? "_pcache" : ""), null, "tgs", set, 1);
                 }
 
                 drawingObject.imageReceiver.setLayerNum(Integer.MAX_VALUE);
@@ -881,10 +885,10 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         if (lastTappedMsgId == 0) {
             return;
         }
-        TLRPC.TL_sendMessageEmojiInteraction interaction = new TLRPC.TL_sendMessageEmojiInteraction();
+        TLGen_SendMessageAction_sendMessageEmojiInteraction interaction = new TLGen_SendMessageAction_sendMessageEmojiInteraction();
         interaction.msg_id = lastTappedMsgId;
         interaction.emoticon = lastTappedEmoji;
-        interaction.interaction = new TLRPC.TL_dataJSON();
+        interaction.interaction = new TLGen_DataJSON();
         JSONObject jsonObject = new JSONObject();
         try {
             jsonObject.put("v", ANIMATION_JSON_VERSION);
@@ -905,7 +909,7 @@ public class EmojiAnimationsOverlay implements NotificationCenter.NotificationCe
         }
         interaction.interaction.data = jsonObject.toString();
 
-        TLRPC.TL_messages_setTyping req = new TLRPC.TL_messages_setTyping();
+        TLMethod_messages_setTyping req = new TLMethod_messages_setTyping();
         if (threadMsgId != 0) {
             req.top_msg_id = (int) threadMsgId;
             req.flags |= 1;

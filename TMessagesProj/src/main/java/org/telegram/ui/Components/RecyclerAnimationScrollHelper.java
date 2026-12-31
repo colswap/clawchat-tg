@@ -74,7 +74,7 @@ public class RecyclerAnimationScrollHelper {
         }
 
         int n = recyclerView.getChildCount();
-        if (n == 0 || !MessagesController.getGlobalMainSettings().getBoolean("view_animations", true)) {
+        if (n == 0 || recyclerView.getVisibility() != View.VISIBLE || !MessagesController.getGlobalMainSettings().getBoolean("view_animations", true)) {
             layoutManager.scrollToPositionWithOffset(position, offset, bottom);
             return;
         }
@@ -352,6 +352,8 @@ public class RecyclerAnimationScrollHelper {
     }
 
     public void cancel() {
+        // nothing to cancel: clear() would drop translations other code set (e.g. the centered bot description)
+        if (animator == null && !recyclerView.fastScrollAnimationRunning) return;
         if (animator != null) animator.cancel();
         clear();
     }

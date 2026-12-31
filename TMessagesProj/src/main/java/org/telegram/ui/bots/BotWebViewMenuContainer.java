@@ -29,9 +29,10 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
-import androidx.recyclerview.widget.ChatListItemAnimator;
+import org.telegram.ui.recyclerview.ChatListItemAnimator;
 
 import org.json.JSONObject;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -45,7 +46,7 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -57,7 +58,10 @@ import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.BottomSheetTabsOverlay;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.Bulletin;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ChatActivityEnterView;
 import org.telegram.ui.Components.ChatAvatarContainer;
 import org.telegram.ui.Components.CubicBezierInterpolator;
@@ -66,6 +70,7 @@ import org.telegram.ui.Components.SimpleFloatPropertyCompat;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PaymentFormActivity;
+import org.telegram.ui.ReportBottomSheet;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.web.BotWebViewContainer;
 
@@ -73,7 +78,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-public class BotWebViewMenuContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, BottomSheetTabsOverlay.Sheet, BottomSheetTabsOverlay.SheetView {
+public class BotWebViewMenuContainer extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, BottomSheetTabsOverlay.Sheet, BottomSheetTabsOverlay.SheetView, Theme.Colorable {
     private final static int POLL_PERIOD = 60000;
 
     private final static SimpleFloatPropertyCompat<BotWebViewMenuContainer> ACTION_BAR_TRANSITION_PROGRESS_VALUE = new SimpleFloatPropertyCompat<BotWebViewMenuContainer>("actionBarTransitionProgress", obj -> obj.actionBarTransitionProgress, (obj, value) -> {
@@ -141,7 +146,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
 
     private Runnable pollRunnable = () -> {
         if (!dismissed) {
-            TLRPC.TL_messages_prolongWebView prolongWebView = new TLRPC.TL_messages_prolongWebView();
+            TLMethod_messages_prolongWebView prolongWebView = new TLMethod_messages_prolongWebView();
             prolongWebView.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
             prolongWebView.peer = MessagesController.getInstance(currentAccount).getInputPeer(botId);
             prolongWebView.query_id = queryId;
@@ -195,6 +200,8 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         tab.props.responseTime = loadedResponseTime;
         tab.ready = webViewContainer != null && webViewContainer.isPageLoaded();
         tab.lastUrl = webViewContainer != null ? webViewContainer.getUrlLoaded() : null;
+        tab.sameOrigin = webViewContainer != null && webViewContainer.isBridgeRestrictedToOrigin();
+        tab.trustedOrigin = webViewContainer != null ? webViewContainer.getTrustedOrigin() : null;
         tab.themeIsDark = Theme.isCurrentThemeDark();
         tab.settings = settingsItem != null && settingsItem.getVisibility() == View.VISIBLE;
         tab.main = mainButtonSettings;
@@ -223,19 +230,19 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         if (tab == null || tab.props == null) return false;
 //        setBackgroundColor(tab.backgroundColor, false);
 //        setActionBarColor(tab.actionBarColor, tab.overrideActionBarColor, false);
-        if (tab.webView != null) {
-//            tab.webView.resumeTimers();
-            tab.webView.onResume();
-            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy);
-        } else {
-            tab.props.response = null;
-            tab.props.responseTime = 0;
-        }
         currentAccount = tab.props.currentAccount;
         botId = tab.props.botId;
         botUrl = tab.props.buttonUrl;
         loadedResponse = tab.props.response;
         loadedResponseTime = tab.props.responseTime;
+        if (tab.webView != null) {
+//            tab.webView.resumeTimers();
+            tab.webView.onResume();
+            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
+        } else {
+            tab.props.response = null;
+            tab.props.responseTime = 0;
+        }
         loadWebView();
         return true;
     }
@@ -267,6 +274,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
                 addToHomeScreenItem.setVisibility(View.GONE);
             }
             botMenuItem.addSubItem(R.id.menu_tos_bot, R.drawable.menu_intro, LocaleController.getString(R.string.BotWebViewToS));
+            botMenuItem.addSubItem(R.id.menu_report_bot, R.drawable.msg_report, LocaleController.getString(R.string.BotWebViewReportBot));
         }
     }
 
@@ -359,7 +367,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
             }
 
             @Override
-            public void onWebAppSwitchInlineQuery(TLRPC.User botUser, String query, List<String> chatTypes) {
+            public void onWebAppSwitchInlineQuery(TLGen_User botUser, String query, List<String> chatTypes) {
                 if (chatTypes.isEmpty()) {
                     parentEnterView.setFieldText("@" + UserObject.getPublicUsername(botUser) + " " + query);
                     dismiss();
@@ -398,24 +406,24 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
             }
 
             @Override
-            public void onWebAppOpenInvoice(TLRPC.InputInvoice inputInvoice, String slug, TLObject response) {
+            public void onWebAppOpenInvoice(TLGen_InputInvoice inputInvoice, String slug, TLObject response) {
                 ChatActivity parentFragment = parentEnterView.getParentFragment();
                 PaymentFormActivity paymentFormActivity = null;
-                if (response instanceof TLRPC.TL_payments_paymentFormStars) {
+                if (response instanceof TLGen_payments_PaymentForm_paymentFormStars) {
                     final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
                     progressDialog.showDelayed(150);
-                    StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLRPC.TL_payments_paymentFormStars) response, () -> {
+                    StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLGen_payments_PaymentForm_paymentFormStars) response, () -> {
                         progressDialog.dismiss();
                     }, status -> {
                         webViewContainer.onInvoiceStatusUpdate(slug, status);
                     });
                     return;
-                } else if (response instanceof TLRPC.PaymentForm) {
-                    TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
+                } else if (response instanceof TLGen_payments_PaymentForm) {
+                    TLGen_payments_PaymentForm form = (TLGen_payments_PaymentForm) response;
                     MessagesController.getInstance(currentAccount).putUsers(form.users, false);
                     paymentFormActivity = new PaymentFormActivity(form, slug, parentFragment);
-                } else if (response instanceof TLRPC.PaymentReceipt) {
-                    paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
+                } else if (response instanceof TLGen_payments_PaymentReceipt) {
+                    paymentFormActivity = new PaymentFormActivity((TLGen_payments_PaymentReceipt) response);
                 }
 
                 if (paymentFormActivity != null) {
@@ -607,7 +615,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
     public boolean onCheckDismissByUser() {
         if (needCloseConfirmation) {
             String botName = null;
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(botId);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(botId);
             if (user != null) {
                 botName = ContactsController.formatName(user.first_name, user.last_name);
             }
@@ -619,7 +627,7 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
                     .create();
             dialog.show();
             TextView textView = (TextView) dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-            textView.setTextColor(getColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(textView, Theme.key_text_RedBold, parentEnterView.getParentFragment().getResourceProvider());
             return false;
         } else {
             dismiss();
@@ -711,6 +719,8 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
                                 MediaDataController.getInstance(currentAccount).installShortcut(botId, MediaDataController.SHORTCUT_TYPE_ATTACHED_BOT);
                             } else if (id == R.id.menu_tos_bot) {
                                 Browser.openUrl(getContext(), LocaleController.getString(R.string.BotWebViewToSLink));
+                            } else if (id == R.id.menu_report_bot) {
+                                ReportBottomSheet.openChat(currentAccount, getContext(), BulletinFactory.of(Bulletin.BulletinWindow.make(getContext()), null), botId);
                             }
                         }
                     });
@@ -726,8 +736,8 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
                 }
             });
         }
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.webViewResultSent);
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewTheme);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.webViewResultSent);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewTheme);
     }
 
     @Override
@@ -952,13 +962,12 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
         webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, settingsItem);
 
-        TLRPC.TL_messages_requestWebView req = new TLRPC.TL_messages_requestWebView();
+        TLMethod_messages_requestWebView req = new TLMethod_messages_requestWebView();
         req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(botId);
         req.platform = "android";
 
         req.url = botUrl;
-        req.flags |= 2;
 
         Theme.ResourcesProvider resourcesProvider = null;
         if (parentEnterView != null && parentEnterView.getParentFragment() != null) {
@@ -966,9 +975,8 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
         }
         JSONObject themeParams = BotWebViewSheet.makeThemeParams(resourcesProvider);
         if (themeParams != null) {
-            req.theme_params = new TLRPC.TL_dataJSON();
+            req.theme_params = new TLGen_DataJSON();
             req.theme_params.data = themeParams.toString();
-            req.flags |= 4;
         }
         req.from_bot_menu = true;
 
@@ -978,14 +986,14 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
     }
 
     private void processResponse(TLObject response) {
-        if (response instanceof TLRPC.TL_webViewResultUrl) {
+        if (response instanceof TLGen_WebViewResult) {
             isLoaded = true;
             loadedResponse = response;
             loadedResponseTime = System.currentTimeMillis();
 
-            TLRPC.TL_webViewResultUrl resultUrl = (TLRPC.TL_webViewResultUrl) response;
+            TLGen_WebViewResult resultUrl = (TLGen_WebViewResult) response;
             queryId = resultUrl.query_id;
-            webViewContainer.loadUrl(currentAccount, resultUrl.url);
+            webViewContainer.loadUrl(currentAccount, resultUrl.url, resultUrl.same_origin);
             swipeContainer.setWebView(webViewContainer.getWebView());
 
             AndroidUtilities.runOnUIThread(pollRunnable, POLL_PERIOD);
@@ -1156,6 +1164,32 @@ public class BotWebViewMenuContainer extends FrameLayout implements Notification
             invalidateActionBar();
             AndroidUtilities.runOnUIThread(this::invalidateActionBar, 300);
         }
+    }
+
+    @Override
+    public void updateColors() {
+        try {
+            if (parentEnterView == null || parentEnterView.getParentFragment() == null) {
+                return;
+            }
+            if (actionBarColors != null && !overrideBackgroundColor && actionBarColors.progress >= 1f) {
+                actionBarColors.setTo(0, null);
+            }
+            invalidate();
+            invalidateActionBar();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @Override
+    public void addColorKeys(java.util.HashSet<Integer> colors) {
+        colors.add(Theme.key_windowBackgroundWhite);
+        colors.add(Theme.key_actionBarDefault);
+        colors.add(Theme.key_actionBarDefaultIcon);
+        colors.add(Theme.key_actionBarDefaultSelector);
+        colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        colors.add(Theme.key_actionBarWhiteSelector);
     }
 
     public static class ActionBarColorsAnimating {

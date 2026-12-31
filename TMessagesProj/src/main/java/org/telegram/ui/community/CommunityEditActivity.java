@@ -46,12 +46,13 @@ import org.telegram.messenger.utils.DrawableUtils;
 import org.telegram.messenger.utils.GradientProtectionDrawable;
 import org.telegram.messenger.utils.TextWatcherImpl;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_communities;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.RadioButtonCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.ChatUsersActivity;
@@ -71,7 +72,7 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
+import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.ui.PhotoViewer;
 
 import java.util.ArrayList;
@@ -81,6 +82,24 @@ import me.vkryl.android.animator.FactorAnimator;
 
 public class CommunityEditActivity extends BaseFragment implements ImageUpdater.ImageUpdaterDelegate,
         NotificationCenter.NotificationCenterDelegate, FactorAnimator.Target {
+
+    private GlassSourceColor glassSourceColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            if (glassSourceColor != null) {
+                glassSourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            }
+            if (actionBar != null) {
+                actionBar.invalidate();
+            }
+        } catch (Exception e) {
+            org.telegram.messenger.FileLog.e(e);
+        }
+    }
+
     private static final int ROW_ID_HEADER = 140;
     private static final int ROW_ID_SET_PHOTO = 141;
     private static final int ROW_ID_ADMINS = 142;
@@ -113,8 +132,8 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
     private TextView doneItem;
     private View fadeView;
 
-    private TLRPC.Chat currentChat;
-    private TLRPC.ChatFull info;
+    private TLGen_Chat currentChat;
+    private TLGen_ChatFull info;
 
     public CommunityEditActivity(Bundle args) {
         super(args);
@@ -134,7 +153,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
         imageUpdater.parentFragment = this;
         imageUpdater.setDelegate(this);
 
-        getNotificationCenter().addObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
 
         return super.onFragmentCreate();
     }
@@ -156,7 +175,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
             }
         });
 
-        BlurredBackgroundSourceColor sourceColor = new BlurredBackgroundSourceColor();
+        GlassSourceColor sourceColor = glassSourceColor = new GlassSourceColor();
         sourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
         BlurredBackgroundDrawableViewFactory factory = new BlurredBackgroundDrawableViewFactory(sourceColor);
         actionBar.setupGlass(factory, BlurredBackgroundProviderImpl.topPanelChatActivity(resourceProvider));
@@ -185,7 +204,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
                 return result;
             }
         };
-        containerView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(containerView, Theme.key_windowBackgroundGray);
 
         avatarDrawable = new AvatarDrawable(currentChat);
         communityHeaderView = new CommunityHeaderView(context, resourceProvider);
@@ -215,7 +234,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
                 super.onDraw(canvas);
             }
         };
-        doneItem.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+        ThemeBind.textColor(doneItem, Theme.key_featuredStickers_buttonText, getResourceProvider());
         doneItem.setText(getString(R.string.Save));
         doneItem.setTypeface(AndroidUtilities.bold());
         doneItem.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -256,6 +275,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, this::onLongClick);
         listView.setClipToPadding(false);
         listView.adapter.setApplyBackground(false);
+        listView.adapter.setCompactTextCells(true);
         listView.setSections();
         actionBar.setBackground(null);
         containerView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -302,7 +322,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
         items.add(UItem.asSpace(5, dp(14)));
         items.add(UItem.asButton(ROW_ID_ADD_CHAT, R.drawable.msg_groups_create, getString(R.string.CommunityMenuAddChat)).accent());
         if (info != null && info.linked_peers != null) {
-            for (TL_communities.CommunityPeer communityPeer : info.linked_peers) {
+            for (TLGen_CommunityPeer communityPeer : info.linked_peers) {
                 final long peerId = DialogObject.getPeerDialogId(communityPeer.peer);
                 items.add(UItem.asProfileCell(getMessagesController().getUserOrChat(peerId)));
             }
@@ -318,7 +338,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
                 return;
             }
 
-            TLRPC.Chat chat = getMessagesController().getChat(communityId);
+            TLGen_Chat chat = getMessagesController().getChat(communityId);
             if (chat.photo != null && chat.photo.photo_big != null) {
                 PhotoViewer.getInstance().setParentActivity(CommunityEditActivity.this);
                 if (chat.photo.dc_id != 0) {
@@ -363,12 +383,12 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
             });
         } else if (id == ROW_ID_ADD_CHAT) {
             CommunityUtils.showChatsToAddToCommunity(progressDialog, this, currentAccount, currentChat);
-        } else if (item.object instanceof TLRPC.Chat) {
-            final TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        } else if (item.object instanceof TLGen_Chat) {
+            final TLGen_Chat chat = (TLGen_Chat) item.object;
             final long dialogId = -chat.id;
             presentFragment(ChatActivity.of(dialogId));
-        } else if (item.object instanceof TLRPC.User) {
-            final TLRPC.User user = (TLRPC.User) item.object;
+        } else if (item.object instanceof TLGen_User) {
+            final TLGen_User user = (TLGen_User) item.object;
             final long dialogId = user.id;
             presentFragment(ChatActivity.of(dialogId));
         }
@@ -400,14 +420,14 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
         final boolean isBot;
         final boolean canRemoveChatFromCommunity;
 
-        if (item.object instanceof TLRPC.Chat) {
-            final TLRPC.Chat chat = (TLRPC.Chat) item.object;
+        if (item.object instanceof TLGen_Chat) {
+            final TLGen_Chat chat = (TLGen_Chat) item.object;
             dialogId = -chat.id;
             isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
             isBot = false;
             canRemoveChatFromCommunity = ChatObject.canRemoveChatFromCommunity(chat, currentChat);
-        } else if (item.object instanceof TLRPC.User) {
-            final TLRPC.User user = (TLRPC.User) item.object;
+        } else if (item.object instanceof TLGen_User) {
+            final TLGen_User user = (TLGen_User) item.object;
             dialogId = user.id;
             isChannel = false;
             isBot = UserObject.isBot(user);
@@ -581,7 +601,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
     }
 
     @Override
-    public void didUploadPhoto(final TLRPC.InputFile photo, final TLRPC.InputFile video, double videoStartTimestamp, String videoPath, final TLRPC.PhotoSize bigSize, final TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
+    public void didUploadPhoto(final TLGen_InputFile photo, final TLGen_InputFile video, double videoStartTimestamp, String videoPath, final TLRPC.PhotoSize bigSize, final TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
         AndroidUtilities.runOnUIThread(() -> {
             avatar = smallSize.location;
             if (photo != null || video != null || emojiMarkup != null) {
@@ -604,7 +624,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             if (chatFull.id == communityId) {
                 info = chatFull;
                 listView.adapter.update(true);
@@ -636,9 +656,9 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
                     return super.onTouchEvent(event);
                 }
             };
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-            textView.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
-            textView.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
+            ThemeBind.linkTextColor(textView, Theme.key_chat_messageLinkIn, resourcesProvider);
+            ThemeBind.hintTextColor(textView, Theme.key_windowBackgroundWhiteHintText, resourcesProvider);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             textView.setMaxLines(Integer.MAX_VALUE);
             textView.setBackground(null);
@@ -698,7 +718,7 @@ public class CommunityEditActivity extends BaseFragment implements ImageUpdater.
             }
 
             TLRPC.FileLocation photoBig = null;
-            TLRPC.Chat chat = getMessagesController().getChat(communityId);
+            TLGen_Chat chat = getMessagesController().getChat(communityId);
             if (chat != null && chat.photo != null && chat.photo.photo_big != null) {
                 photoBig = chat.photo.photo_big;
             }

@@ -29,7 +29,6 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.SurfaceTexture;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
@@ -70,9 +69,8 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.ExoPlayer;
-import com.google.android.exoplayer2.ui.AspectRatioFrameLayout;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.ExoPlayer;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.Emoji;
@@ -90,6 +88,7 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.utils.WindowVisibilityManager;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
@@ -189,7 +188,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
             circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             circlePaint.setColor(0x7f000000);
 
-            drawable = new RLottieDrawable(R.raw.fire_on, "" + R.raw.fire_on, dp(16), dp(16));
+            drawable = new RLottieDrawable(R.raw.fire_on, dp(16), dp(16));
             drawable.setColorFilter(new PorterDuffColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN));
             drawable.setMasterParent(this);
             drawable.start();
@@ -637,16 +636,6 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                         textureUploaded = true;
                         containerView.invalidate();
                     }
-                }
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
-                }
-
-                @Override
-                public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
-
                 }
             });
         }
@@ -1292,13 +1281,13 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
 //                        }
 //
 //                        if (DialogObject.isChatDialog(dialogId)) {
-//                            TLRPC.Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+//                            TLGen_Chat currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
 //                            String username = ChatObject.getPublicUsername(currentChat);
 //                            if (username != null) {
 //                                url1 = "https://t.me/" + username + "/" + messageId + "?t=" + finalTimestamp;
 //                            }
 //                        } else {
-//                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
+//                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
 //                            String username = UserObject.getPublicUsername(user);
 //                            if (user != null && username != null) {
 //                                url1 = "https://t.me/" + username + "/" + messageId + "?t=" + finalTimestamp;
@@ -1526,7 +1515,7 @@ public class SecretMediaViewer implements NotificationCenter.NotificationCenterD
                 if (f.exists()) {
                     preparePlayer(f);
                 } else {
-                    File file = FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
+                    File file = messageObject.isLivePhoto() ? FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true) : FileLoader.getInstance(currentAccount).getPathToMessage(messageObject.messageOwner);
                     File encryptedFile = new File(file.getAbsolutePath() + ".enc");
                     if (encryptedFile.exists()) {
                         file = encryptedFile;

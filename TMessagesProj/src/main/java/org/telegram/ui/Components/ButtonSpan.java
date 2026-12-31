@@ -7,6 +7,8 @@ import static org.telegram.messenger.LocaleController.formatPluralString;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.text.Layout;
 import android.text.Spannable;
 import android.text.SpannableString;
@@ -58,6 +60,8 @@ public class ButtonSpan extends ReplacementSpan {
     }
 
     public Integer forcedColor;
+    public float backgroundAlpha = .15f;
+    public int leadingGap;
 
     public int getSize() {
         return (int) (this.text.getCurrentWidth() + dp(14));
@@ -65,18 +69,22 @@ public class ButtonSpan extends ReplacementSpan {
 
     @Override
     public int getSize(@NonNull Paint paint, CharSequence text, int start, int end, @Nullable Paint.FontMetricsInt fm) {
-        return getSize();
+        if (fm != null) {
+            paint.getFontMetricsInt(fm);
+        }
+        return getSize() + leadingGap;
     }
 
     @Override
     public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, @NonNull Paint paint) {
         final float h = dpf2(17), cy = (top + bottom) / 2f;
+        x += leadingGap;
         AndroidUtilities.rectTmp.set(x, cy - h / 2f, x + getSize(), cy + h / 2f);
         final float s = bounce == null ? 1f : bounce.getScale(.025f);
         canvas.save();
         canvas.scale(s, s, AndroidUtilities.rectTmp.centerX(), AndroidUtilities.rectTmp.centerY());
         final int color = forcedColor != null ? forcedColor : Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider);
-        backgroundPaint.setColor(Theme.multAlpha(color, .15f));
+        backgroundPaint.setColor(Theme.multAlpha(color, backgroundAlpha));
         canvas.drawRoundRect(AndroidUtilities.rectTmp, h / 2, h / 2, backgroundPaint);
         this.text.draw(canvas, x + dp(7), (top + bottom) / 2f, color, 1f);
         canvas.restore();
@@ -91,6 +99,9 @@ public class ButtonSpan extends ReplacementSpan {
 
     public static class TextViewButtons extends LinkSpanDrawable.LinksTextView {
 
+        private final Path buttonPath = new Path();
+        private final RectF buttonBounds = new RectF();
+
         public TextViewButtons(Context context) {
             super(context);
         }
@@ -103,19 +114,15 @@ public class ButtonSpan extends ReplacementSpan {
             if (!(getText() instanceof Spanned)) return null;
             final Layout layout = getLayout();
             if (layout == null) return null;
+            if (y < 0 || y >= layout.getHeight()) return null;
             final int line = layout.getLineForVertical(y);
             final Spanned spanned = (Spanned) getText();
             final ButtonSpan[] spans = spanned.getSpans(layout.getLineStart(line), layout.getLineEnd(line), ButtonSpan.class);
             for (int i = 0; i < spans.length; ++i) {
                 final ButtonSpan span = spans[i];
-                float begin = layout.getPrimaryHorizontal(spanned.getSpanStart(span));
-                float end   = layout.getPrimaryHorizontal(spanned.getSpanEnd(span));
-                if (end < begin) {
-                    final float tmp = begin;
-                    begin = end;
-                    end = tmp;
-                }
-                if (x >= begin && x <= end) {
+                layout.getSelectionPath(spanned.getSpanStart(span), spanned.getSpanEnd(span), buttonPath);
+                buttonPath.computeBounds(buttonBounds, true);
+                if (buttonBounds.contains(x, y)) {
                     return span;
                 }
             }

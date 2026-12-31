@@ -30,6 +30,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.DialogObject;
@@ -45,9 +46,10 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CombinedDrawable;
@@ -58,7 +60,30 @@ import org.telegram.ui.LocationActivity;
 import java.util.HashSet;
 import java.util.List;
 
-public class SharingLiveLocationCell extends FrameLayout {
+public class SharingLiveLocationCell extends FrameLayout implements Theme.Colorable {
+
+    private Drawable placeCircleDrawable;
+    private int placeCircleColor;
+
+    @Override
+    public void updateColors() {
+        try {
+            if (placeCircleDrawable != null) {
+                final int color = getThemedColor(Theme.key_location_placeLocationBackground);
+                if (color != placeCircleColor) {
+                    placeCircleColor = color;
+                    Theme.setSelectorDrawableColor(placeCircleDrawable, color, false);
+                    Theme.setSelectorDrawableColor(placeCircleDrawable, color, true);
+                    placeCircleDrawable.invalidateSelf();
+                    if (avatarImageView != null) {
+                        avatarImageView.invalidate();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     private BackupImageView avatarImageView;
     private SimpleTextView nameTextView;
@@ -98,7 +123,7 @@ public class SharingLiveLocationCell extends FrameLayout {
         nameTextView = new SimpleTextView(context);
         NotificationCenter.listenEmojiLoading(nameTextView);
         nameTextView.setTextSize(16);
-        nameTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         nameTextView.setTypeface(AndroidUtilities.bold());
         nameTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         nameTextView.setScrollNonFitText(true);
@@ -111,7 +136,7 @@ public class SharingLiveLocationCell extends FrameLayout {
             distanceTextView.setSingleLine();
             distanceTextViewSingle = true;
             distanceTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            distanceTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText3));
+            ThemeBind.textColor(distanceTextView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
             distanceTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
 
             addView(distanceTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT), LocaleController.isRTL ? padding : 73, 33, LocaleController.isRTL ? 73 : padding, 0));
@@ -143,20 +168,20 @@ public class SharingLiveLocationCell extends FrameLayout {
         AndroidUtilities.runOnUIThread(invalidateRunnable);
     }
 
-    public void setDialog(long dialogId, TLRPC.TL_channelLocation chatLocation) {
+    public void setDialog(long dialogId, TLGen_ChannelLocation_channelLocation chatLocation) {
         currentAccount = UserConfig.selectedAccount;
         String address = chatLocation.address;
         String name = "";
         avatarDrawable = null;
         if (DialogObject.isUserDialog(dialogId)) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
             if (user != null) {
                 avatarDrawable = new AvatarDrawable(user);
                 name = UserObject.getUserName(user);
                 avatarImageView.setForUserOrChat(user, avatarDrawable);
             }
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
             if (chat != null) {
                 avatarDrawable = new AvatarDrawable(chat);
                 name = chat.title;
@@ -234,9 +259,11 @@ public class SharingLiveLocationCell extends FrameLayout {
     public void setDialog(MessageObject messageObject, Location userLocation, boolean userLocationDenied) {
         if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.local_id == -1) {
             Drawable drawable = getResources().getDrawable(R.drawable.pin);
-            drawable.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_location_sendLocationIcon), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(this, drawable, Theme.key_location_sendLocationIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             int color = getThemedColor(Theme.key_location_placeLocationBackground);
             Drawable circle = Theme.createSimpleSelectorCircleDrawable(dp(42), color, color);
+            placeCircleDrawable = circle;
+            placeCircleColor = color;
             CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
             combinedDrawable.setCustomSize(dp(42), dp(42));
             combinedDrawable.setIconSize(dp(24), dp(24));
@@ -268,7 +295,7 @@ public class SharingLiveLocationCell extends FrameLayout {
             name = "";
             avatarDrawable = null;
             if (fromId > 0) {
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(fromId);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(fromId);
                 if (user != null) {
                     avatarDrawable = new AvatarDrawable(user);
                     name = UserObject.getUserName(user);
@@ -278,7 +305,7 @@ public class SharingLiveLocationCell extends FrameLayout {
                     name = getName(messageObject.messageOwner.media.geo.lat, messageObject.messageOwner.media.geo._long);
                 }
             } else {
-                TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-fromId);
+                TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-fromId);
                 if (chat != null) {
                     avatarDrawable = new AvatarDrawable(chat);
                     name = chat.title;
@@ -304,9 +331,11 @@ public class SharingLiveLocationCell extends FrameLayout {
             }
 
             Drawable drawable = getResources().getDrawable(R.drawable.pin);
-            drawable.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_location_sendLocationIcon), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.drawableColorFilter(this, drawable, Theme.key_location_sendLocationIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             int color = getThemedColor(Theme.key_location_placeLocationBackground);
             Drawable circle = Theme.createSimpleSelectorCircleDrawable(dp(42), color, color);
+            placeCircleDrawable = circle;
+            placeCircleColor = color;
             CombinedDrawable combinedDrawable = new CombinedDrawable(circle, drawable);
             combinedDrawable.setCustomSize(dp(42), dp(42));
             combinedDrawable.setIconSize(dp(24), dp(24));
@@ -337,14 +366,14 @@ public class SharingLiveLocationCell extends FrameLayout {
     public void setDialog(LocationActivity.LiveLocation info, Location userLocation) {
         liveLocation = info;
         if (DialogObject.isUserDialog(info.id)) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(info.id);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(info.id);
             if (user != null) {
                 avatarDrawable.setInfo(currentAccount, user);
                 nameTextView.setText(ContactsController.formatName(user.first_name, user.last_name));
                 avatarImageView.setForUserOrChat(user, avatarDrawable);
             }
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-info.id);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-info.id);
             if (chat != null) {
                 avatarDrawable.setInfo(currentAccount, chat);
                 nameTextView.setText(chat.title);
@@ -369,14 +398,14 @@ public class SharingLiveLocationCell extends FrameLayout {
         currentAccount = info.account;
         avatarImageView.getImageReceiver().setCurrentAccount(currentAccount);
         if (DialogObject.isUserDialog(info.did)) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(info.did);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(info.did);
             if (user != null) {
                 avatarDrawable.setInfo(currentAccount, user);
                 nameTextView.setText(ContactsController.formatName(user.first_name, user.last_name));
                 avatarImageView.setForUserOrChat(user, avatarDrawable);
             }
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-info.did);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-info.did);
             if (chat != null) {
                 avatarDrawable.setInfo(currentAccount, chat);
                 nameTextView.setText(chat.title);

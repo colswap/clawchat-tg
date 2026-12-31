@@ -43,10 +43,12 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -59,6 +61,7 @@ import org.telegram.ui.Components.ScaleStateListAnimator;
 import org.telegram.ui.Components.TextHelper;
 import org.telegram.ui.Components.Text;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
+import org.telegram.ui.Wallet.GramWalletTonConnect;
 import org.telegram.ui.bots.BotWebViewSheet;
 import org.telegram.ui.web.BotWebViewContainer;
 
@@ -69,28 +72,28 @@ public class OAuthSheet {
 
     private static BottomSheet showing;
 
-    public static void handle(boolean external, int currentAccount, TLRPC.TL_messages_requestUrlAuth request, TLRPC.UrlAuthResult result) {
+    public static void handle(boolean external, int currentAccount, TLMethod_messages_requestUrlAuth request, TLGen_UrlAuthResult result) {
         handle(external, currentAccount, request, result, null, null, null, false, null);
     }
 
-    public static void handle(boolean external, int currentAccount, TLRPC.TL_messages_requestUrlAuth request, TLRPC.UrlAuthResult result, String originUrl, TLRPC.UrlAuthResult prevResult, String matchCode, boolean sentPhoneNumber, BotWebViewContainer webView) {
-        if (result instanceof TLRPC.TL_urlAuthResultAccepted) {
-            final TLRPC.TL_urlAuthResultAccepted r = (TLRPC.TL_urlAuthResultAccepted) result;
+    public static void handle(boolean external, int currentAccount, TLMethod_messages_requestUrlAuth request, TLGen_UrlAuthResult result, String originUrl, TLGen_UrlAuthResult prevResult, String matchCode, boolean sentPhoneNumber, BotWebViewContainer webView) {
+        if (result instanceof TLGen_UrlAuthResult_urlAuthResultAccepted) {
+            final TLGen_UrlAuthResult_urlAuthResultAccepted r = (TLGen_UrlAuthResult_urlAuthResultAccepted) result;
             if (webView != null) {
                 if (TextUtils.isEmpty(request.in_app_origin)) return;
                 if (!TextUtils.equals(webView.getOriginHost(), request.in_app_origin)) return;
             }
             if (TextUtils.isEmpty(r.url)) {
                 String domain = null;
-                if (prevResult instanceof TLRPC.TL_urlAuthResultRequest) {
-                    final TLRPC.TL_urlAuthResultRequest req = (TLRPC.TL_urlAuthResultRequest) prevResult;
+                if (prevResult instanceof TLGen_UrlAuthResult_urlAuthResultRequest) {
+                    final TLGen_UrlAuthResult_urlAuthResultRequest req = (TLGen_UrlAuthResult_urlAuthResultRequest) prevResult;
                     if (req.is_app)
                         domain = !TextUtils.isEmpty(req.verified_app_name) ? req.verified_app_name : getString(R.string.UnverifiedApp);
                     else
                         domain = req.domain;
                 }
                 if (!TextUtils.isEmpty(domain)) {
-                    final boolean withoutPhoneNumber = prevResult instanceof TLRPC.TL_urlAuthResultRequest && ((TLRPC.TL_urlAuthResultRequest) prevResult).request_phone_number && !sentPhoneNumber;
+                    final boolean withoutPhoneNumber = prevResult instanceof TLGen_UrlAuthResult_urlAuthResultRequest && ((TLGen_UrlAuthResult_urlAuthResultRequest) prevResult).request_phone_number && !sentPhoneNumber;
                     getBulletinFactory()
                         .createSimpleBulletin(R.raw.contact_check, getString(R.string.BotAuthLoggedInSuccessTitle), replaceSingleLinkBold(formatString(withoutPhoneNumber ? R.string.BotAuthLoggedInSuccessWithoutPhoneNumber : R.string.BotAuthLoggedInSuccess, domain), Theme.getColor(Theme.key_undo_cancelColor)))
                         .show();
@@ -115,10 +118,10 @@ public class OAuthSheet {
             } else {
                 final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
                 if (fragment == null) return;
-                Browser.openUrlInSystemBrowser(fragment.getContext(), r.url);
+                Browser.openUrlInSystemBrowser(fragment.getContext(), r.url, true);
             }
             return;
-        } else if (result instanceof TLRPC.TL_urlAuthResultDefault) {
+        } else if (result instanceof TLGen_UrlAuthResult_urlAuthResultDefault) {
             if (webView != null) return;
             if (!TextUtils.isEmpty(request.url)) {
                 final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
@@ -132,9 +135,9 @@ public class OAuthSheet {
             return;
         }
 
-        if (!(result instanceof TLRPC.TL_urlAuthResultRequest))
+        if (!(result instanceof TLGen_UrlAuthResult_urlAuthResultRequest))
             return;
-        final TLRPC.TL_urlAuthResultRequest r = (TLRPC.TL_urlAuthResultRequest) result;
+        final TLGen_UrlAuthResult_urlAuthResultRequest r = (TLGen_UrlAuthResult_urlAuthResultRequest) result;
 
         final BaseFragment fragment = LaunchActivity.getSafeLastFragment();
         if (fragment == null) return;
@@ -171,21 +174,21 @@ public class OAuthSheet {
 
         final FrameLayout accountSelectorLayout = new FrameLayout(context);
         final FrameLayout accountSelectorInnerLayout = new FrameLayout(context);
-        accountSelectorInnerLayout.setBackground(Theme.createRoundRectDrawable(dp(14), fragment.getThemedColor(Theme.key_dialogBackgroundGray)));
+        ThemeBind.fillBackground(accountSelectorInnerLayout, Theme.createRoundRectDrawable(dp(14), fragment.getThemedColor(Theme.key_dialogBackgroundGray)), ThemeBind.of(Theme.key_dialogBackgroundGray), resourcesProvider);
         final BackupImageView accountImageView = new BackupImageView(context);
         accountImageView.setRoundRadius(dp(14));
         accountImageView.getImageReceiver().setCrossfadeWithOldImage(true);
         final AvatarDrawable accountAvatarDrawable = new AvatarDrawable();
 
         final int[] selectedAccount = new int[] { currentAccount };
-        final TLRPC.User self = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
+        final TLGen_User self = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
         accountAvatarDrawable.setInfo(self);
         accountImageView.setForUserOrChat(self, accountAvatarDrawable);
 
         accountSelectorInnerLayout.addView(accountImageView, LayoutHelper.createFrame(28, 28, Gravity.LEFT | Gravity.FILL_VERTICAL));
         final ImageView accountSelectorIconView = new ImageView(context);
         accountSelectorIconView.setScaleType(ImageView.ScaleType.CENTER);
-        accountSelectorIconView.setColorFilter(new PorterDuffColorFilter(fragment.getThemedColor(Theme.key_dialogTextGray3), PorterDuff.Mode.SRC_IN));
+        ThemeBind.colorFilter(accountSelectorIconView, Theme.key_dialogTextGray3, resourcesProvider, PorterDuff.Mode.SRC_IN);
         accountSelectorIconView.setImageResource(R.drawable.arrows_select);
         accountSelectorInnerLayout.addView(accountSelectorIconView, LayoutHelper.createFrame(18, 18, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 4, 0));
         accountSelectorLayout.addView(accountSelectorInnerLayout, LayoutHelper.createFrame(52, 28, Gravity.CENTER));
@@ -215,7 +218,7 @@ public class OAuthSheet {
 
         final TextView titleView = TextHelper.makeTextView(context, 20, Theme.key_dialogTextBlack, true);
         titleView.setGravity(Gravity.CENTER);
-        titleView.setText(AndroidUtilities.replaceSingleLink(formatString(R.string.BotAuthTitle, domain), fragment.getThemedColor(Theme.key_featuredStickers_addButton)));
+        titleView.setText(AndroidUtilities.replaceSingleLinkKey(formatString(R.string.BotAuthTitle, domain), Theme.key_featuredStickers_addButton, fragment.getResourceProvider(), null));
         layout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 32, 0, 32, 9.66f));
 
         final TextView subtitleView = TextHelper.makeTextView(context, 14, Theme.key_dialogTextBlack, false);
@@ -229,7 +232,7 @@ public class OAuthSheet {
             layout2.setClipToPadding(false);
             layout2.setClipChildren(false);
             layout2.setOrientation(LinearLayout.VERTICAL);
-            layout2.setBackground(Theme.createRoundRectDrawableShadowed(dp(16), fragment.getThemedColor(Theme.key_windowBackgroundWhite)));
+            ThemeBind.fillBackground(layout2, Theme.createRoundRectDrawableShadowed(dp(16), fragment.getThemedColor(Theme.key_windowBackgroundWhite)), ThemeBind.of(Theme.key_windowBackgroundWhite), resourcesProvider);
             layout.addView(layout2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.FILL_HORIZONTAL, 9, -3, 9, -3));
 
             if (!TextUtils.isEmpty(r.platform) || !TextUtils.isEmpty(r.browser)) {
@@ -238,7 +241,7 @@ public class OAuthSheet {
 
                 ImageView imageView1 = new ImageView(context);
                 imageView1.setImageResource(R.drawable.msg2_devices);
-                imageView1.setColorFilter(new PorterDuffColorFilter(fragment.getThemedColor(Theme.key_dialogTextBlack), PorterDuff.Mode.SRC_IN));
+                ThemeBind.colorFilter(imageView1, Theme.key_dialogTextBlack, resourcesProvider, PorterDuff.Mode.SRC_IN);
                 cell1.addView(imageView1, LayoutHelper.createLinear(24, 24, Gravity.CENTER_VERTICAL | Gravity.LEFT, 17, 0, 20, 0));
 
                 LinearLayout textLayout = new LinearLayout(context);
@@ -261,7 +264,7 @@ public class OAuthSheet {
 
                 ImageView imageView1 = new ImageView(context);
                 imageView1.setImageResource(R.drawable.msg2_language);
-                imageView1.setColorFilter(new PorterDuffColorFilter(fragment.getThemedColor(Theme.key_dialogTextBlack), PorterDuff.Mode.SRC_IN));
+                ThemeBind.colorFilter(imageView1, Theme.key_dialogTextBlack, resourcesProvider, PorterDuff.Mode.SRC_IN);
                 cell1.addView(imageView1, LayoutHelper.createLinear(24, 24, Gravity.CENTER_VERTICAL | Gravity.LEFT, 17, 0, 20, 0));
 
                 LinearLayout textLayout = new LinearLayout(context);
@@ -287,10 +290,10 @@ public class OAuthSheet {
         final TextCheckCell allowMessages;
         if (r.request_write_access) {
             FrameLayout frameLayout = new FrameLayout(context);
-            frameLayout.setBackground(Theme.createRoundRectDrawableShadowed(dp(16), fragment.getThemedColor(Theme.key_windowBackgroundWhite)));
+            ThemeBind.fillBackground(frameLayout, Theme.createRoundRectDrawableShadowed(dp(16), fragment.getThemedColor(Theme.key_windowBackgroundWhite)), ThemeBind.of(Theme.key_windowBackgroundWhite), resourcesProvider);
             allowMessages = new TextCheckCell(context, fragment.getResourceProvider());
             allowMessages.setTextAndCheck(getString(R.string.BotAuthAllowMessages), true, false);
-            allowMessages.setBackground(Theme.createRadSelectorDrawable(fragment.getThemedColor(Theme.key_windowBackgroundWhite), fragment.getThemedColor(Theme.key_listSelector), 16, 16));
+            ThemeBind.selectorBackground(allowMessages, Theme.createRadSelectorDrawable(fragment.getThemedColor(Theme.key_windowBackgroundWhite), fragment.getThemedColor(Theme.key_listSelector), 16, 16), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector), resourcesProvider);
             allowMessages.setOnClickListener(v -> {
                 allowMessages.setChecked(!allowMessages.isChecked());
             });
@@ -309,6 +312,9 @@ public class OAuthSheet {
 
         final ButtonWithCounterView cancel = new ButtonWithCounterView(context, fragment.getResourceProvider()).setRound();//.setNeutral();
         cancel.setColor(fragment.getThemedColor(Theme.key_text_RedRegular));
+        if (cancel.getBackground() != null) {
+            ThemeBind.fillBackground(cancel, cancel.getBackground(), ThemeBind.of(Theme.key_text_RedRegular), resourcesProvider);
+        }
         cancel.setText(getString(R.string.Decline));
         buttonsLayout.addView(cancel, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, 1, Gravity.FILL, 0, 0, 5, 0));
 
@@ -319,11 +325,19 @@ public class OAuthSheet {
         layout.addView(buttonsLayout, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.FILL_HORIZONTAL, 12, 12, 12, 8));
 
         final BottomSheet sheet = b.create();
-        sheet.setBackgroundColor(fragment.getThemedColor(Theme.key_windowBackgroundGray));
+        sheet.setDelegate(new BottomSheet.BottomSheetDelegate() {
+            @Override public boolean canDismiss() {
+                return !login.isLoading();
+            }
+        });
+        final boolean[] dismissed = {false};
+        final BottomSheet[] walletSheet = {null};
+        final TLGen_InputTonConnectOauthSession[] walletGrant = {null};
+        sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
 
         final String[] selectedMatchCode = new String[] { matchCode };
         final Utilities.Callback<Integer> switchAccount = account -> {
-            if (selectedAccount[0] == account) return;
+            if (selectedAccount[0] == account || login.isLoading() || cancel.isLoading()) return;
 
             final AlertDialog progressDialog = new AlertDialog(ApplicationLoader.applicationContext, AlertDialog.ALERT_TYPE_SPINNER);
             progressDialog.showDelayed(200);
@@ -357,7 +371,7 @@ public class OAuthSheet {
         accountSelectorLayout.setOnClickListener(v -> {
             ItemOptions i = ItemOptions.makeOptions(sheet.container, sheet.getResourcesProvider(), accountSelectorInnerLayout);
             for (int account : accountNumbers) {
-                final TLRPC.User user = UserConfig.getInstance(account).getCurrentUser();
+                final TLGen_User user = UserConfig.getInstance(account).getCurrentUser();
                 if (user == null) continue;
                 i.addAccount(account, selectedAccount[0] == account, () -> switchAccount.run(account));
             }
@@ -371,6 +385,7 @@ public class OAuthSheet {
         });
         final boolean[] processed = new boolean[1];
         cancel.setOnClickListener(v -> {
+            if (login.isLoading()) return;
             if (request == null || TextUtils.isEmpty(request.url)) {
                 processed[0] = true;
                 sheet.dismiss();
@@ -384,7 +399,7 @@ public class OAuthSheet {
                 webView.notifyEvent("oauth_result_failed", obj());
             }
 
-            final TLRPC.TL_messages_declineUrlAuth req = new TLRPC.TL_messages_declineUrlAuth();
+            final TLMethod_messages_declineUrlAuth req = new TLMethod_messages_declineUrlAuth();
             req.url = request.url;
             ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
                 processed[0] = true;
@@ -396,10 +411,11 @@ public class OAuthSheet {
         final Runnable accept = () -> {
             if (login.isLoading()) return;
             if (cancel.isLoading()) return;
+            if (r.request_wallet && walletGrant[0] == null) return;
 
             login.setLoading(true);
 
-            final TLRPC.TL_messages_acceptUrlAuth req = new TLRPC.TL_messages_acceptUrlAuth();
+            final TLMethod_messages_acceptUrlAuth req = new TLMethod_messages_acceptUrlAuth();
             if (TLObject.hasFlag(request.flags, TLObject.FLAG_1)) {
                 req.flags |= TLObject.FLAG_1;
                 req.peer = request.peer;
@@ -416,22 +432,37 @@ public class OAuthSheet {
 
             req.write_allowed = allowMessages != null && allowMessages.isChecked();
             req.share_phone_number = allowPhoneNumber[0];
+            req.tonconnect_session = walletGrant[0];
+            walletGrant[0] = null;
 
-            ConnectionsManager.getInstance(selectedAccount[0]).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
-                processed[0] = true;
-                sheet.dismiss();
-                if (err != null) {
-                    if ("URL_EXPIRED".equalsIgnoreCase(err.text)) {
-                        getBulletinFactory()
-                            .createSimpleBulletin(R.raw.error, getString(R.string.BotAuthLoggedInFailTitle), TextUtils.isEmpty(domain) ? getString(R.string.BotAuthLoggedInFailNoDomain) : replaceSingleLinkBold(formatString(R.string.BotAuthLoggedInFail, domain), Theme.getColor(Theme.key_undo_cancelColor, resourcesProvider)))
-                            .show();
-                    } else {
-                        getBulletinFactory().showForError(err);
+            final Runnable submit = () -> {
+                if (dismissed[0]) {
+                    if (req.tonconnect_session != null) {
+                        java.util.Arrays.fill(req.tonconnect_session.challenge_answer, (byte) 0);
                     }
-                } else {
-                    handle(external, selectedAccount[0], request, res, originUrl, r, null, req.share_phone_number, webView);
+                    return;
                 }
-            });
+                ConnectionsManager.getInstance(selectedAccount[0]).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
+                    login.setLoading(false);
+                    if (req.tonconnect_session != null) {
+                        java.util.Arrays.fill(req.tonconnect_session.challenge_answer, (byte) 0);
+                    }
+                    processed[0] = true;
+                    sheet.dismiss();
+                    if (err != null) {
+                        if ("URL_EXPIRED".equalsIgnoreCase(err.text)) {
+                            getBulletinFactory()
+                                .createSimpleBulletin(R.raw.error, getString(R.string.BotAuthLoggedInFailTitle), TextUtils.isEmpty(domain) ? getString(R.string.BotAuthLoggedInFailNoDomain) : replaceSingleLinkBold(formatString(R.string.BotAuthLoggedInFail, domain), Theme.getColor(Theme.key_undo_cancelColor, resourcesProvider)))
+                                .show();
+                        } else {
+                            getBulletinFactory().showForError(err);
+                        }
+                    } else {
+                        handle(external, selectedAccount[0], request, res, originUrl, r, null, req.share_phone_number, webView);
+                    }
+                });
+            };
+            submit.run();
         };
         final Runnable beforeAccept = () -> {
             if (!r.match_codes.isEmpty() && TextUtils.isEmpty(selectedMatchCode[0])) {
@@ -446,7 +477,7 @@ public class OAuthSheet {
         login.setOnClickListener(v -> {
             if (login.isLoading() || cancel.isLoading()) return;
             if (r.request_phone_number) {
-                final TLRPC.User selectedSelf = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
+                final TLGen_User selectedSelf = UserConfig.getInstance(selectedAccount[0]).getCurrentUser();
                 new AlertDialog.Builder(context, fragment.getResourceProvider())
                     .setTitle(getString(R.string.BotAuthPhoneNumber))
                     .setMessage(AndroidUtilities.replaceTags(formatString(R.string.BotAuthPhoneNumberText, bot && !is_app ? UserObject.getUserName(r.bot) : domain, PhoneFormat.getInstance().format("+" + selectedSelf.phone).replaceAll(" ", " "))))
@@ -465,6 +496,15 @@ public class OAuthSheet {
             }
         });
         sheet.setOnDismissListener(d -> {
+            dismissed[0] = true;
+            if (walletGrant[0] != null) {
+                java.util.Arrays.fill(walletGrant[0].challenge_answer, (byte) 0);
+                walletGrant[0] = null;
+            }
+            if (walletSheet[0] != null) {
+                walletSheet[0].dismiss();
+                walletSheet[0] = null;
+            }
             showing = null;
             if (showingMatchCodes[0] != null) {
                 showingMatchCodes[0].dismiss();
@@ -477,22 +517,50 @@ public class OAuthSheet {
             showing = null;
         }
 
+        final Runnable showConfirmation = () -> {
+            if (!r.request_wallet) {
+                showing = sheet;
+                sheet.show();
+                return;
+            }
+            walletSheet[0] = GramWalletTonConnect.showOauthConnectSheet(context, selectedAccount[0], r, resourcesProvider,
+                    session -> {
+                        walletSheet[0] = null;
+                        showing = null;
+                        if (dismissed[0]) {
+                            java.util.Arrays.fill(session.challenge_answer, (byte) 0);
+                            return;
+                        }
+                        walletGrant[0] = session;
+                        if (r.request_write_access || r.request_phone_number) {
+                            // Keep explicit consent for any additional OAuth permissions.
+                            showing = sheet;
+                            sheet.show();
+                        } else {
+                            beforeAccept.run();
+                        }
+                    }, () -> {
+                        walletSheet[0] = null;
+                        showing = null;
+                        dismissed[0] = true;
+                    });
+            showing = walletSheet[0];
+        };
+
         if (!r.match_codes_first || r.match_codes.isEmpty() || !TextUtils.isEmpty(selectedMatchCode[0])) {
-            showing = sheet;
-            sheet.show();
+            showConfirmation.run();
         } else {
             showing = showMatchCodeSheet(context, currentAccount, r.match_codes, domain, code -> {
                 final AlertDialog progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
                 progressDialog.showDelayed(200);
 
-                final TLRPC.TL_messages_checkUrlAuthMatchCode req = new TLRPC.TL_messages_checkUrlAuthMatchCode();
+                final TLMethod_messages_checkUrlAuthMatchCode req = new TLMethod_messages_checkUrlAuthMatchCode();
                 req.match_code = selectedMatchCode[0] = code;
                 req.url = request.url;
                 ConnectionsManager.getInstance(currentAccount).sendRequestTyped(req, AndroidUtilities::runOnUIThread, (res, err) -> {
                     progressDialog.dismiss();
-                    if (res instanceof TLRPC.TL_boolTrue) {
-                        showing = sheet;
-                        sheet.show();
+                    if (TLGen_Bool.boolTrue.is(res)) {
+                        showConfirmation.run();
                     } else {
                         if (showing != null) {
                             showing.dismiss();
@@ -513,7 +581,7 @@ public class OAuthSheet {
                     }
 
                     if (request != null && !TextUtils.isEmpty(request.url)) {
-                        final TLRPC.TL_messages_declineUrlAuth req = new TLRPC.TL_messages_declineUrlAuth();
+                        final TLMethod_messages_declineUrlAuth req = new TLMethod_messages_declineUrlAuth();
                         req.url = request.url;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, null);
                     }
@@ -543,7 +611,7 @@ public class OAuthSheet {
         titleView.setTypeface(AndroidUtilities.bold());
         titleView.setGravity(Gravity.CENTER);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         layout.addView(titleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 25, 0, 19));
 
         final LinearLayout buttonsLayout = new LinearLayout(context);
@@ -566,7 +634,7 @@ public class OAuthSheet {
         for (int i = 0; i < match_codes.size(); ++i) {
             final String code = match_codes.get(i);
             final FrameLayout buttonLayout = new FrameLayout(context);
-            buttonLayout.setBackground(Theme.createCircleDrawable(dp(70), Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.05f)));
+            ThemeBind.fillBackground(buttonLayout, Theme.createCircleDrawable(dp(70), Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.05f)), ThemeBind.multAlpha(Theme.key_windowBackgroundWhiteBlackText, 0.05f), resourcesProvider);
 
             Drawable thumb = Emoji.getEmojiBigDrawable(code);
             if (thumb == null) {
@@ -603,7 +671,7 @@ public class OAuthSheet {
                 }
             });
         }
-        final TLRPC.TL_inputStickerSetShortName inputStickerSetShortName = new TLRPC.TL_inputStickerSetShortName();
+        final TLGen_InputStickerSet_inputStickerSetShortName inputStickerSetShortName = new TLGen_InputStickerSet_inputStickerSetShortName();
         inputStickerSetShortName.short_name = "RestrictedEmoji";
         MediaDataController.getInstance(accountForEmoji).getStickerSet(inputStickerSetShortName, null, false, set -> {
             if (set == null || set.set == null) return;
@@ -645,8 +713,8 @@ public class OAuthSheet {
         final TextView footerView = new TextView(context);
         footerView.setGravity(Gravity.CENTER);
         footerView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        footerView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
-        footerView.setText(AndroidUtilities.replaceSingleLink(formatString(R.string.BotAuthLoginRequestFrom, domain), Theme.getColor(Theme.key_featuredStickers_addButton)));
+        ThemeBind.textColor(footerView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
+        footerView.setText(AndroidUtilities.replaceSingleLinkKey(formatString(R.string.BotAuthLoginRequestFrom, domain), Theme.key_featuredStickers_addButton, null, null));
         layout.addView(footerView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 23, 0, 11));
 
         final ButtonWithCounterView button = new ButtonWithCounterView(context, resourcesProvider).setRound();
@@ -655,6 +723,9 @@ public class OAuthSheet {
             button.setText(getString(R.string.Cancel));
         } else {
             button.setColor(Theme.getColor(Theme.key_text_RedRegular, resourcesProvider));
+            if (button.getBackground() != null) {
+                ThemeBind.fillBackground(button, button.getBackground(), ThemeBind.of(Theme.key_text_RedRegular), resourcesProvider);
+            }
             button.setText(getString(R.string.Decline));
         }
         layout.addView(button, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL_HORIZONTAL, 12, 12, 12, 12));

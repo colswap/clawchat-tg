@@ -21,7 +21,7 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.AvatarsImageView;
@@ -31,7 +31,7 @@ import org.telegram.ui.Components.LinkSpanDrawable;
 
 import java.util.ArrayList;
 
-public class DialogsHintCell extends FrameLayout {
+public class DialogsHintCell extends FrameLayout implements Theme.Colorable {
 
     private final LinearLayout parentView;
     private final LinearLayout contentView;
@@ -112,6 +112,7 @@ public class DialogsHintCell extends FrameLayout {
 
     }
 
+    @Override
     public void updateColors() {
         titleView.setTextColor(Theme.getColor(titleIsError ? Theme.key_text_RedBold : Theme.key_windowBackgroundWhiteBlackText));
         messageView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
@@ -122,7 +123,7 @@ public class DialogsHintCell extends FrameLayout {
         // setBackground(Theme.AdaptiveRipple.filledRect());
     }
 
-    public void setAvatars(int currentAccount, ArrayList<TLRPC.User> users) {
+    public void setAvatars(int currentAccount, ArrayList<TLGen_User> users) {
         final int count = Math.min(3, users == null ? 0 : users.size());
         final boolean updated = count != avatarsImageView.avatarsDrawable.count;
         if (count <= 1) {

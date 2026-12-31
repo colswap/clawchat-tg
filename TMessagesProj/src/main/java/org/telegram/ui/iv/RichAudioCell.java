@@ -20,6 +20,7 @@ import android.widget.FrameLayout;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.DownloadController;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLoader;
@@ -29,6 +30,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_iv;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.LayoutHelper;
@@ -43,6 +45,7 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 
 public class RichAudioCell extends RichBlockCell
     implements Theme.Colorable, TextSelectionHelper.ArticleSelectableView, RichCaptionHost,
@@ -212,8 +215,8 @@ public class RichAudioCell extends RichBlockCell
         final TLRPC.TL_message message = new TLRPC.TL_message();
         message.out = true;
         message.id = -((Long) document.id).hashCode();
-        message.peer_id = new TLRPC.TL_peerUser();
-        message.from_id = new TLRPC.TL_peerUser();
+        message.peer_id = new TLGen_Peer_peerUser();
+        message.from_id = new TLGen_Peer_peerUser();
         message.from_id.user_id = message.peer_id.user_id = UserConfig.getInstance(currentAccount).getClientUserId();
         message.date = (int) (System.currentTimeMillis() / 1000);
         message.message = "";
@@ -231,7 +234,7 @@ public class RichAudioCell extends RichBlockCell
         seekBarX = buttonX + dp(50) + size;
         final int width = getMeasuredWidth() > 0 ? getMeasuredWidth() : AndroidUtilities.displaySize.x;
         final int insR = blockRtl ? blockInset() : 0;
-        seekBarWidth = Math.max(0, width - seekBarX - dp(18) - insR);
+        seekBarWidth = Math.max(0, width - seekBarX - dp(16) - insR);
 
         final String author = audioAuthor();
         final String title = audioTitle();
@@ -291,6 +294,26 @@ public class RichAudioCell extends RichBlockCell
     public void updateColors() {
         selectionPaint.setColor(Theme.getColor(Theme.key_chat_inTextSelectionHighlight, resourcesProvider));
         if (caption != null) caption.applyColors();
+        updateThemeColorsExtra();
+    }
+
+    private boolean progressColorApplied;
+
+    private void updateThemeColorsExtra() {
+        try {
+            if (progressColorApplied && radialProgress != null) {
+                radialProgress.setProgressColor(Theme.getColor(Theme.key_chat_inFileProgress, resourcesProvider));
+            }
+            if (getBackground() instanceof RichEditor.DraggingDrawable) {
+                ((RichEditor.DraggingDrawable) getBackground()).setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+    @Override
+    public void addColorKeys(HashSet<Integer> colors) {
+        colors.add(Theme.key_chat_inTextSelectionHighlight);
     }
 
     @Override
@@ -322,6 +345,7 @@ public class RichAudioCell extends RichBlockCell
             Theme.key_chat_inMediaIconSelected
         );
         radialProgress.setProgressColor(Theme.getColor(Theme.key_chat_inFileProgress, resourcesProvider));
+        progressColorApplied = true;
 
         if (isUploading()) {
             DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
@@ -420,10 +444,10 @@ public class RichAudioCell extends RichBlockCell
         radialProgress.setParent(this);
         seekBar.setParent(this);
         updateButtonState(false);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.messagePlayingDidStart);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.messagePlayingDidReset);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.messagePlayingProgressDidChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingDidStart);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingDidReset);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingPlayStateChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.messagePlayingProgressDidChanged);
     }
 
     @Override

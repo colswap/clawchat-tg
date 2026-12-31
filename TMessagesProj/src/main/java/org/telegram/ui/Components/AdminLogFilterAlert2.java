@@ -3,6 +3,7 @@ package org.telegram.ui.Components;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -17,8 +18,10 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Components.Premium.boosts.cells.selector.SelectorBtnCell;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
@@ -29,20 +32,20 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
 
     private UniversalAdapter adapter;
 
-    private TLRPC.TL_channelAdminLogEventsFilter currentFilter = new TLRPC.TL_channelAdminLogEventsFilter();
+    private TLGen_ChannelAdminLogEventsFilter currentFilter = new TLGen_ChannelAdminLogEventsFilter();
     private ArrayList<TLRPC.ChannelParticipant> currentAdmins;
-    private LongSparseArray<TLRPC.User> selectedAdmins;
+    private LongSparseArray<TLGen_User> selectedAdmins;
     private boolean isMegagroup;
 
 
     private final ButtonWithCounterView actionButton;
     private final SelectorBtnCell buttonContainer;
 
-    public AdminLogFilterAlert2(BaseFragment fragment, TLRPC.TL_channelAdminLogEventsFilter filter, LongSparseArray<TLRPC.User> admins, boolean megagroup) {
+    public AdminLogFilterAlert2(BaseFragment fragment, TLGen_ChannelAdminLogEventsFilter filter, LongSparseArray<TLGen_User> admins, boolean megagroup) {
         super(fragment.getContext(), fragment, false, false, false, true, ActionBarType.SLIDING, fragment.getResourceProvider());
         topPadding = 0.35f;
         fixNavigationBar();
-        setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
+        setBackgroundColor(themedBackgroundColor = Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
         setSlidingActionBar();
         setShowHandle(true);
 
@@ -103,7 +106,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
         buttonContainer.setClickable(true);
         buttonContainer.setOrientation(LinearLayout.VERTICAL);
         buttonContainer.setPadding(dp(10), dp(10), dp(10), dp(10));
-        buttonContainer.setBackgroundColor(Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider));
+        ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackgroundGray, resourcesProvider);
         actionButton = new ButtonWithCounterView(getContext(), resourcesProvider);
         actionButton.setRound();
         actionButton.setText(getString(R.string.EventLogFilterApply), false);
@@ -261,7 +264,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
             for (int i = 0; i < currentAdmins.size(); ++i) {
                 TLRPC.ChannelParticipant admin = currentAdmins.get(i);
                 final long did = DialogObject.getPeerDialogId(admin.peer);
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
                 items.add(UItem.asUserCheckbox(-1 - i, user).pad().setChecked(selectedAdmins != null && selectedAdmins.containsKey(did)));
             }
         }
@@ -342,7 +345,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
                     if (cell.isChecked() && currentAdmins != null) {
                         for (TLRPC.ChannelParticipant admin : currentAdmins) {
                             final long did = DialogObject.getPeerDialogId(admin.peer);
-                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
                             selectedAdmins.put(did, user);
                         }
                     }
@@ -356,7 +359,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
             if (index < 0 || index >= currentAdmins.size()) return;
             TLRPC.ChannelParticipant admin = currentAdmins.get(index);
             final long did = DialogObject.getPeerDialogId(admin.peer);
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
             if (selectedAdmins == null) {
                 selectedAdmins = new LongSparseArray<>();
             }
@@ -377,7 +380,7 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
             selectedAdmins = new LongSparseArray<>();
             for (TLRPC.ChannelParticipant admin : currentAdmins) {
                 final long did = DialogObject.getPeerDialogId(admin.peer);
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(did);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(did);
                 selectedAdmins.put(did, user);
             }
         }
@@ -390,8 +393,8 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
 
     public interface AdminLogFilterAlertDelegate {
         void didSelectRights(
-            TLRPC.TL_channelAdminLogEventsFilter filter,
-            LongSparseArray<TLRPC.User> admins
+            TLGen_ChannelAdminLogEventsFilter filter,
+            LongSparseArray<TLGen_User> admins
         );
     }
 
@@ -408,5 +411,21 @@ public class AdminLogFilterAlert2 extends BottomSheetWithRecyclerListView {
     @Override
     protected boolean canDismissWithSwipe() {
         return !recyclerListView.canScrollVertically(-1);
+    }
+
+    private int themedBackgroundColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            final int color = Theme.getColor(Theme.key_dialogBackgroundGray, resourcesProvider);
+            if (color != themedBackgroundColor) {
+                themedBackgroundColor = color;
+                setBackgroundColor(color);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 }

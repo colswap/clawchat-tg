@@ -11,8 +11,9 @@ import org.telegram.messenger.Emoji;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 
 import java.util.List;
@@ -33,7 +34,7 @@ public class ParticipantsTypeCell extends BaseCell {
         return selectedType;
     }
 
-    public void setType(int type, boolean isSelected, boolean needDivider, List<TLRPC.TL_help_country> countries, TLRPC.Chat chat) {
+    public void setType(int type, boolean isSelected, boolean needDivider, List<TLGen_help_Country> countries, TLGen_Chat chat) {
         selectedType = type;
         boolean isChannel = ChatObject.isChannelAndNotMegaGroup(chat);
         if (type == TYPE_ALL) {
@@ -43,7 +44,7 @@ public class ParticipantsTypeCell extends BaseCell {
         }
         radioButton.setChecked(isSelected, false);
         setDivider(needDivider);
-        subtitleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlue2, resourcesProvider));
+        ThemeBind.textColor(subtitleTextView, Theme.key_dialogTextBlue2, resourcesProvider);
 
         if (countries.size() == 0) {
             setSubtitle(withArrow(LocaleController.getString(R.string.BoostingFromAllCountries)));

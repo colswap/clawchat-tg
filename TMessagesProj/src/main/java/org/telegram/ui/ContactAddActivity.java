@@ -12,6 +12,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
@@ -31,6 +32,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.PhoneFormat.PhoneFormat;
@@ -50,11 +52,13 @@ import org.telegram.messenger.utils.PhotoUtilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.TextCell;
@@ -67,6 +71,7 @@ import org.telegram.ui.Components.ImageUpdater;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RLottieDrawable;
 import org.telegram.ui.Components.RadialProgressView;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -74,10 +79,11 @@ import org.telegram.ui.LNavigation.NavigationExt;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.HashSet;
 
 public class ContactAddActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate, ImageUpdater.ImageUpdaterDelegate {
 
-    private View doneButton;
+    private SimpleActionBarDoneButton doneButton;
     private EditTextCell firstNameField;
     private EditTextCell lastNameField;
     private EditTextCell noteField;
@@ -109,7 +115,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
     private ContactAddActivityDelegate delegate;
 
     private final static int done_button = 1;
-    private ImageUpdater imageUpdater;
+    private final ImageUpdater imageUpdater;
     private TLRPC.FileLocation avatar;
 
     private final static int TYPE_SUGGEST = 1;
@@ -145,8 +151,8 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
-        getNotificationCenter().addObserver(this, NotificationCenter.dialogPhotosUpdate);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogPhotosUpdate);
         user_id = getArguments().getLong("user_id", 0);
         phone = getArguments().getString("phone");
         firstNameFromCard = getArguments().getString("first_name_card");
@@ -154,7 +160,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         addContact = getArguments().getBoolean("addContact", false);
         focusNotes = getArguments().getBoolean("focus_notes", false);
         needAddException = MessagesController.getNotificationsSettings(currentAccount).getBoolean("dialog_bar_exception" + user_id, false);
-        TLRPC.User user = null;
+        TLGen_User user = null;
         if (user_id != 0) {
             user = getMessagesController().getUser(user_id);
         }
@@ -178,25 +184,28 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_avatar_actionBarSelectorBlue, resourcesProvider), false);
-        actionBar.setItemsColor(Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false);
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (addContact) {
-            actionBar.setTitle(getString(R.string.NewContact));
+            simpleActionBar.setTitle(getString(R.string.NewContact));
         } else {
-            actionBar.setTitle(getString(R.string.EditContact));
+            simpleActionBar.setTitle(getString(R.string.EditContact));
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == done_button) {
                     if (firstNameField.getText().length() != 0) {
-                        final TLRPC.User user = getMessagesController().getUser(user_id);
-                        final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
+                        final TLGen_User user = getMessagesController().getUser(user_id);
+                        final TLGen_UserFull userInfo = getMessagesController().getUserFull(user_id);
                         user.first_name = firstNameField.getText().toString();
                         user.last_name = lastNameField.getText().toString();
                         user.contact = true;
@@ -227,11 +236,9 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
             }
         });
 
-        ActionBarMenu menu = actionBar.createMenu();
-        doneButton = menu.addItem(done_button, getString(R.string.Done).toUpperCase());
+        doneButton = simpleActionBar.createDoneButton(done_button, getString(addContact ? R.string.Create : R.string.Save));
 
         final FrameLayout frameLayout = new FrameLayout(context);
-        frameLayout.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
 
 //        linearLayout = new LinearLayout(context);
 //        linearLayout.setOrientation(LinearLayout.VERTICAL);
@@ -239,7 +246,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 //        linearLayout.setOnTouchListener((v, event) -> true);
 
         infoLayout = new FrameLayout(context);
-        infoLayout.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(infoLayout, Theme.key_windowBackgroundWhite, getResourceProvider());
 
         avatarImage = new BackupImageView(context);
         avatarImage.setRoundRadius(dp(32));
@@ -268,7 +275,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         showAvatarProgress(false, false);
 
         nameTextView = new TextView(context);
-        nameTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         nameTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
         nameTextView.setLines(1);
         nameTextView.setMaxLines(1);
@@ -279,7 +286,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         infoLayout.addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 0 : 94, 25.66f, LocaleController.isRTL ? 94 : 0, 0));
 
         onlineTextView = new TextView(context);
-        onlineTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider));
+        ThemeBind.textColor(onlineTextView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
         onlineTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         onlineTextView.setLines(1);
         onlineTextView.setMaxLines(1);
@@ -290,7 +297,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
         firstNameField = new EditTextCell(context, getString(R.string.FirstName), false, false, -1, resourcesProvider);
         firstNameField.editText.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        firstNameField.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(firstNameField, Theme.key_windowBackgroundWhite, getResourceProvider());
         firstNameField.setDivider(true);
         firstNameField.editText.setOnEditorActionListener((textView, i, keyEvent) -> {
             if (i == EditorInfo.IME_ACTION_NEXT) {
@@ -311,7 +318,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
         lastNameField = new EditTextCell(context, getString(R.string.LastName), false, false, -1, resourcesProvider);
         lastNameField.editText.setImeOptions(EditorInfo.IME_ACTION_NEXT);
-        lastNameField.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(lastNameField, Theme.key_windowBackgroundWhite, getResourceProvider());
         lastNameField.editText.setOnEditorActionListener((textView, i, keyEvent) -> {
             if (i == EditorInfo.IME_ACTION_DONE) {
                 doneButton.performClick();
@@ -326,9 +333,9 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         lastNameField.setText(lastNameFromCard);
 
         noteField = new EditTextCell(context, getString(R.string.AddNotes), true, true, getMessagesController().config.contactNoteLengthLimit.get(), resourcesProvider);
-        noteField.editText.setLinkTextColor(getThemedColor(Theme.key_chat_messageLinkIn));
+        ThemeBind.linkTextColor(noteField.editText, Theme.key_chat_messageLinkIn, getResourceProvider());
         noteField.editText.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        noteField.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(noteField, Theme.key_windowBackgroundWhite, getResourceProvider());
         noteField.editText.setOnEditorActionListener((textView, i, keyEvent) -> {
             if (i == EditorInfo.IME_ACTION_DONE) {
                 doneButton.performClick();
@@ -338,13 +345,13 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         });
 
         if (!addContact) {
-            final TLRPC.User user = getMessagesController().getUser(user_id);
+            final TLGen_User user = getMessagesController().getUser(user_id);
 
             suggestPhoto = new TextCell(context, resourcesProvider);
             suggestPhoto.setTextAndIcon(LocaleController.formatString(R.string.SuggestUserPhoto, user.first_name), R.drawable.msg_addphoto, true);
             suggestPhoto.setBackground(Theme.getSelectorDrawable(true, resourcesProvider));
             suggestPhoto.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-            RLottieDrawable suggestDrawable = new RLottieDrawable(R.raw.photo_suggest_icon, "" + R.raw.photo_suggest_icon, AndroidUtilities.dp(50), AndroidUtilities.dp(50), false, null);
+            RLottieDrawable suggestDrawable = new RLottieDrawable(R.raw.photo_suggest_icon, AndroidUtilities.dp(50), AndroidUtilities.dp(50), false, null);
             suggestPhoto.imageView.setTranslationX(-AndroidUtilities.dp(8));
             suggestPhoto.imageView.setAnimation(suggestDrawable);
             suggestPhoto.setOnClickListener(v -> {
@@ -371,7 +378,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
             setAvatarCell.setTextAndIcon(LocaleController.formatString(R.string.UserSetPhoto, user.first_name), R.drawable.msg_addphoto, false);
             setAvatarCell.setBackground(Theme.getSelectorDrawable(true, resourcesProvider));
             setAvatarCell.setColors(Theme.key_windowBackgroundWhiteBlueIcon, Theme.key_windowBackgroundWhiteBlueButton);
-            RLottieDrawable cameraDrawable = new RLottieDrawable(R.raw.camera_outline, "" + R.raw.camera_outline, AndroidUtilities.dp(50), AndroidUtilities.dp(50), false, null);
+            RLottieDrawable cameraDrawable = new RLottieDrawable(R.raw.camera_outline, AndroidUtilities.dp(50), AndroidUtilities.dp(50), false, null);
             setAvatarCell.imageView.setTranslationX(-AndroidUtilities.dp(8));
             setAvatarCell.imageView.setAnimation(cameraDrawable);
             setAvatarCell.setOnClickListener(v -> {
@@ -428,9 +435,9 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                             avatar = null;
                             sendPhotoChangedRequest(null, null,null, null, null, 0, TYPE_SET);
 
-                            TLRPC.User user1 = getMessagesController().getUser(user_id);
+                            TLGen_User user1 = getMessagesController().getUser(user_id);
                             user1.photo.personal = false;
-                            TLRPC.UserFull fullUser = MessagesController.getInstance(currentAccount).getUserFull(user_id);
+                            TLGen_UserFull fullUser = MessagesController.getInstance(currentAccount).getUserFull(user_id);
                             if (fullUser != null) {
                                 fullUser.personal_photo = null;
                                 fullUser.flags &= ~2097152;
@@ -452,7 +459,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                                 user1.photo = null;
                                 user1.flags &= ~32;
                             }
-                            ArrayList<TLRPC.User> users = new ArrayList<>();
+                            ArrayList<TLGen_User> users = new ArrayList<>();
                             users.add(user);
                             getMessagesStorage().putUsersAndChats(users, null, false, true);
                             updateCustomPhotoInfo();
@@ -474,7 +481,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                     getString(R.string.UserSuggestBirthdayButton),
                     null,
                     birthday -> {
-                        final TLRPC.TL_users_suggestBirthday req = new TLRPC.TL_users_suggestBirthday();
+                        final TLMethod_users_suggestBirthday req = new TLMethod_users_suggestBirthday();
                         req.id = getMessagesController().getInputUser(user_id);
                         req.birthday = birthday;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -487,7 +494,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
             });
 
 //            getMessagesController().loadDialogPhotos(user_id, 2, 0, true, getClassGuid(), null);
-            TLRPC.UserFull userFull = getMessagesController().getUserFull(user_id);
+            TLGen_UserFull userFull = getMessagesController().getUserFull(user_id);
             if (userFull != null) {
                 prevAvatar = userFull.profile_photo;
                 if (prevAvatar == null) {
@@ -500,6 +507,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onItemClick, null);
         listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.setOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
             public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -508,9 +516,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                 }
             }
         });
-        listView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
-        actionBar.setAdaptiveBackground(listView);
 
         if (addContact && needAddException) {
             checkShare = true;
@@ -524,7 +530,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
     private boolean firstSet = true;
     private void fillItems(ArrayList<UItem> items, UniversalAdapter adapter) {
-        final TLRPC.User user = getMessagesController().getUser(user_id);
+        final TLGen_User user = getMessagesController().getUser(user_id);
 
         items.add(UItem.asCustom(infoLayout));
         items.add(UItem.asCustom(firstNameField));
@@ -549,7 +555,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         items.add(UItem.asShadow(getString(R.string.AddNotesInfo)));
 
         if (!addContact) {
-            final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
+            final TLGen_UserFull userInfo = getMessagesController().getUserFull(user_id);
             if (userInfo != null && userInfo.birthday == null) {
                 items.add(UItem.asCustom(suggestBirthday));
             }
@@ -578,7 +584,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                     lastNameField.setText(user.last_name);
                 }
 
-                final TLRPC.UserFull userInfo = getMessagesController().getUserFull(user_id);
+                final TLGen_UserFull userInfo = getMessagesController().getUserFull(user_id);
                 if (userInfo != null) {
                     if (userInfo.note != null) {
                         noteField.setText(userInfo.note);
@@ -605,7 +611,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
 
     private void onItemClick(UItem item, View view, int position, float x, float y) {
         if (item.id == 1) {
-            final TLRPC.User user = getMessagesController().getUser(user_id);
+            final TLGen_User user = getMessagesController().getUser(user_id);
             if (user == null || getParentActivity() == null) {
                 return;
             }
@@ -613,7 +619,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                 .setTitle(LocaleController.getString(R.string.DeleteContact))
                 .setMessage(LocaleController.getString(R.string.AreYouSureDeleteContact))
                 .setPositiveButton(LocaleController.getString(R.string.Delete), (dialogInterface, i) -> {
-                    final ArrayList<TLRPC.User> arrayList = new ArrayList<>();
+                    final ArrayList<TLGen_User> arrayList = new ArrayList<>();
                     arrayList.add(user);
                     getContactsController().deleteContact(arrayList, true);
                     if (user != null) {
@@ -696,7 +702,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         if (nameTextView == null) {
             return;
         }
-        TLRPC.User user = getMessagesController().getUser(user_id);
+        TLGen_User user = getMessagesController().getUser(user_id);
         if (user == null) {
             return;
         }
@@ -712,7 +718,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
     }
 
     private String getPhone() {
-        TLRPC.User user = getMessagesController().getUser(user_id);
+        TLGen_User user = getMessagesController().getUser(user_id);
         return user != null && !TextUtils.isEmpty(user.phone) ? user.phone : phone;
     }
 
@@ -745,7 +751,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         if (addContact) {
             return;
         }
-        TLRPC.User user = getMessagesController().getUser(user_id);
+        TLGen_User user = getMessagesController().getUser(user_id);
         if (user.photo != null && user.photo.personal) {
             if (prevAvatar != null) {
                 TLRPC.PhotoSize photoSize = FileLoader.getClosestPhotoSizeWithSize(prevAvatar.sizes, 1000);
@@ -787,7 +793,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
     }
 
     @Override
-    public void didUploadPhoto(TLRPC.InputFile photo, TLRPC.InputFile video, double videoStartTimestamp, String videoPath, TLRPC.PhotoSize bigSize, TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
+    public void didUploadPhoto(TLGen_InputFile photo, TLGen_InputFile video, double videoStartTimestamp, String videoPath, TLRPC.PhotoSize bigSize, TLRPC.PhotoSize smallSize, boolean isVideo, TLRPC.VideoSize emojiMarkup) {
         AndroidUtilities.runOnUIThread(() -> {
             if (imageUpdater.isCanceled()) {
                 return;
@@ -809,10 +815,10 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                 }
             }
             if (photo != null || video != null) {
-                TLRPC.User user = getMessagesController().getUser(user_id);
+                TLGen_User user = getMessagesController().getUser(user_id);
                 if (suggestPhotoMessageFinal == null && user != null) {
                     PhotoUtilities.applyPhotoToUser(smallSize, bigSize, video != null, user, true);
-                    ArrayList<TLRPC.User> users = new ArrayList<>();
+                    ArrayList<TLGen_User> users = new ArrayList<>();
                     users.add(user);
                     getMessagesStorage().putUsersAndChats(users, null, false, true);
                     getNotificationCenter().postNotificationName(NotificationCenter.reloadDialogPhotos);
@@ -852,13 +858,13 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         message.unread = true;
         message.out = true;
         message.local_id = message.id = getUserConfig().getNewMessageId();
-        message.from_id = new TLRPC.TL_peerUser();
+        message.from_id = new TLGen_Peer_peerUser();
         message.from_id.user_id = getUserConfig().getClientUserId();
         message.flags |= 256;
-        message.peer_id = new TLRPC.TL_peerUser();
+        message.peer_id = new TLGen_Peer_peerUser();
         message.peer_id.user_id = user_id;
         message.date = getConnectionsManager().getCurrentTime();
-        TLRPC.TL_messageActionSuggestProfilePhoto suggestProfilePhoto = new TLRPC.TL_messageActionSuggestProfilePhoto();
+        TLGen_MessageAction_messageActionSuggestProfilePhoto suggestProfilePhoto = new TLGen_MessageAction_messageActionSuggestProfilePhoto();
         message.action = suggestProfilePhoto;
         suggestProfilePhoto.photo = new TLRPC.TL_photo();
         suggestProfilePhoto.photo.sizes.add(smallSize);
@@ -878,8 +884,8 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
         getMessagesController().photoSuggestion.put(message.local_id, imageUpdater);
     }
 
-    private void sendPhotoChangedRequest(TLRPC.FileLocation avatar, TLRPC.FileLocation bigAvatar, TLRPC.InputFile photo, TLRPC.InputFile video, TLRPC.VideoSize emojiMarkup, double videoStartTimestamp, int photoSelectedTypeFinal) {
-        TLRPC.TL_photos_uploadContactProfilePhoto req = new TLRPC.TL_photos_uploadContactProfilePhoto();
+    private void sendPhotoChangedRequest(TLRPC.FileLocation avatar, TLRPC.FileLocation bigAvatar, TLGen_InputFile photo, TLGen_InputFile video, TLRPC.VideoSize emojiMarkup, double videoStartTimestamp, int photoSelectedTypeFinal) {
+        TLMethod_photos_uploadContactProfilePhoto req = new TLMethod_photos_uploadContactProfilePhoto();
         req.user_id = getMessagesController().getInputUser(user_id);
 
         if (photo != null) {
@@ -911,11 +917,11 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                 return;
             }
             if (response != null) {
-                TLRPC.TL_photos_photo photo2 = (TLRPC.TL_photos_photo) response;
+                TLGen_photos_Photo photo2 = (TLGen_photos_Photo) response;
                 ArrayList<TLRPC.PhotoSize> sizes = photo2.photo.sizes;
 
-                TLRPC.User user = getMessagesController().getUser(user_id);
-                TLRPC.UserFull fullUser = MessagesController.getInstance(currentAccount).getUserFull(user_id);
+                TLGen_User user = getMessagesController().getUser(user_id);
+                TLGen_UserFull fullUser = MessagesController.getInstance(currentAccount).getUserFull(user_id);
                 if (fullUser != null) {
                     fullUser.personal_photo = photo2.photo;
                     fullUser.flags |= 2097152;
@@ -939,7 +945,7 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
                         src.renameTo(destFile);
                     }
                     PhotoUtilities.applyPhotoToUser(photo2.photo, user, true);
-                    ArrayList<TLRPC.User> users = new ArrayList<>();
+                    ArrayList<TLGen_User> users = new ArrayList<>();
                     users.add(user);
                     getMessagesStorage().putUsersAndChats(users, null, false, true);
                     getMessagesController().getDialogPhotos(user_id).addPhotoAtStart(photo2.photo);
@@ -983,48 +989,28 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (avatarImage != null) {
-                TLRPC.User user = getMessagesController().getUser(user_id);
-                if (user == null) {
-                    return;
-                }
-                avatarDrawable.setInfo(currentAccount, user);
-                avatarImage.invalidate();
-            }
-        };
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-        themeDescriptions.add(new ThemeDescription(nameTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(onlineTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText3));
 
-        themeDescriptions.add(new ThemeDescription(firstNameField, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(firstNameField, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
-        themeDescriptions.add(new ThemeDescription(firstNameField, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
-        themeDescriptions.add(new ThemeDescription(firstNameField, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
-        themeDescriptions.add(new ThemeDescription(lastNameField, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(lastNameField, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
-        themeDescriptions.add(new ThemeDescription(lastNameField, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
-        themeDescriptions.add(new ThemeDescription(lastNameField, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
 
 //        themeDescriptions.add(new ThemeDescription(infoTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, Theme.avatarDrawables, cellDelegate, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
         return themeDescriptions;
     }
@@ -1038,5 +1024,46 @@ public class ContactAddActivity extends BaseFragment implements NotificationCent
             this.smallLocation = smallLocation;
             this.bigLocation = bigLocation;
         }
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+    
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        if (avatarImage != null) {
+            TLGen_User user = getMessagesController().getUser(user_id);
+            if (user == null) {
+                return;
+            }
+            avatarDrawable.setInfo(currentAccount, user);
+            avatarImage.invalidate();
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteInputFieldActivated);
+        keys.add(Theme.key_windowBackgroundWhiteInputField);
+        keys.add(Theme.key_windowBackgroundWhiteHintText);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
     }
 }

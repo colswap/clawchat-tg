@@ -3,10 +3,12 @@ package org.telegram.messenger.video;
 import android.annotation.TargetApi;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -48,7 +50,12 @@ public class MediaCodecVideoConvertor {
 
     private static final int MEDIACODEC_TIMEOUT_DEFAULT = 2500;
     private static final int MEDIACODEC_TIMEOUT_INCREASED = 22000;
+    private static final int MAX_DECODER_INPUTS_PER_LOOP = 8;
     private String outputMimeType;
+    // Set after a failed conversion to retry without the codec speedups, which some devices reject.
+    private boolean legacyCodecSetup;
+    // Set when the HEVC encoder refused the format, so retries go straight to AVC.
+    private boolean forceAvc;
 
     public boolean convertVideo(ConvertVideoParams convertVideoParams) {
         if (convertVideoParams.isSticker) {
@@ -107,12 +114,14 @@ public class MediaCodecVideoConvertor {
         String selectedEncoderName = null;
 
         final boolean isWebm = convertVideoParams.isSticker;
-        boolean shouldUseHevc = isStory;
+        boolean shouldUseHevc = isStory && !forceAvc;
         outputMimeType = isWebm ? "video/x-vnd.on2.vp9" : shouldUseHevc ? "video/hevc" : "video/avc";
 
         boolean canBeBrokenEncoder = false;
         MediaCodec encoder = null;
         MediaCodec decoder = null;
+        DecoderFeeder feeder = null;
+        EncoderDrainer drainer = null;
         InputSurface inputSurface = null;
         OutputSurface outputSurface = null;
         MediaCodec.BufferInfo info = null;
@@ -186,9 +195,6 @@ public class MediaCodecVideoConvertor {
 
                     ByteBuffer[] encoderOutputBuffers = null;
                     ByteBuffer[] encoderInputBuffers = null;
-                    if (Build.VERSION.SDK_INT < 21) {
-                        encoderOutputBuffers = encoder.getOutputBuffers();
-                    }
 
                     boolean firstEncode = true;
 
@@ -232,9 +238,6 @@ public class MediaCodecVideoConvertor {
                             if (encoderStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
                                 encoderOutputAvailable = false;
                             } else if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                                if (Build.VERSION.SDK_INT < 21) {
-                                    encoderOutputBuffers = encoder.getOutputBuffers();
-                                }
                             } else if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                                 MediaFormat newFormat = encoder.getOutputFormat();
                                 if (BuildVars.LOGS_ENABLED) {
@@ -252,11 +255,7 @@ public class MediaCodecVideoConvertor {
                                 throw new RuntimeException("unexpected result from encoder.dequeueOutputBuffer: " + encoderStatus);
                             } else {
                                 ByteBuffer encodedData;
-                                if (Build.VERSION.SDK_INT < 21) {
-                                    encodedData = encoderOutputBuffers[encoderStatus];
-                                } else {
-                                    encodedData = encoder.getOutputBuffer(encoderStatus);
-                                }
+                                encodedData = encoder.getOutputBuffer(encoderStatus);
                                 if (encodedData == null) {
                                     throw new RuntimeException("encoderOutputBuffer " + encoderStatus + " was null");
                                 }
@@ -388,6 +387,7 @@ public class MediaCodecVideoConvertor {
                     long lastFramePts = -1;
 
                     if (videoIndex >= 0) {
+                        EncoderOutput encoderOutput = null;
                         try {
                             long videoTime = -1;
                             boolean outputDone = false;
@@ -474,7 +474,7 @@ public class MediaCodecVideoConvertor {
                             MediaFormat outputFormat = MediaFormat.createVideoFormat(outputMimeType, w, h);
                             outputFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
                             outputFormat.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
-                            if (isAvatar && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            if (isAvatar) {
                                 // prevent case when result video max 2MB
                                 outputFormat.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
                             }
@@ -506,13 +506,52 @@ public class MediaCodecVideoConvertor {
                                 outputFormat.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
                             }
 
-                            selectedEncoderName = encoder.getName();
-                            canBeBrokenEncoder = "c2.qti.avc.encoder".equalsIgnoreCase(selectedEncoderName);
-                            FileLog.d("selected encoder " + selectedEncoderName);
-                            encoder.configure(outputFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-                            inputSurface = new InputSurface(encoder.createInputSurface());
-                            inputSurface.makeCurrent();
-                            encoder.start();
+                            if (!legacyCodecSetup) {
+                                setEncoderOperatingRate(outputFormat);
+                            }
+                            final int requestedBitrate = outputFormat.getInteger(MediaFormat.KEY_BIT_RATE);
+                            ArrayList<String> encoderFallbacks = null;
+                            Exception encoderError = null;
+                            while (true) {
+                                selectedEncoderName = encoder.getName();
+                                canBeBrokenEncoder = "c2.qti.avc.encoder".equalsIgnoreCase(selectedEncoderName);
+                                FileLog.d("selected encoder " + selectedEncoderName);
+                                limitBitrate(encoder, outputMimeType, outputFormat, requestedBitrate);
+                                try {
+                                    encoder.configure(outputFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                                    inputSurface = new InputSurface(encoder.createInputSurface());
+                                    inputSurface.makeCurrent();
+                                    encoder.start();
+                                    break;
+                                } catch (Exception e) {
+                                    FileLog.e(e);
+                                    if (encoderError == null) {
+                                        encoderError = e;
+                                    }
+                                    if (inputSurface != null) {
+                                        inputSurface.release();
+                                        inputSurface = null;
+                                    }
+                                    encoder.release();
+                                    encoder = null;
+                                    if ("video/hevc".equals(outputMimeType)) {
+                                        forceAvc = true;
+                                        outputMimeType = "video/avc";
+                                        outputFormat.setString(MediaFormat.KEY_MIME, outputMimeType);
+                                        encoder = MediaCodec.createEncoderByType(outputMimeType);
+                                        continue;
+                                    }
+                                    if (encoderFallbacks == null) {
+                                        encoderFallbacks = otherCodecs(outputMimeType, true, selectedEncoderName, w, h, false);
+                                    } else {
+                                        encoderFallbacks.remove(selectedEncoderName);
+                                    }
+                                    if (encoderFallbacks.isEmpty()) {
+                                        throw encoderError;
+                                    }
+                                    encoder = MediaCodec.createByCodecName(encoderFallbacks.remove(0));
+                                }
+                            }
 
                             if (hdrInfo == null && hasHDR) {
                                 hdrInfo = new StoryEntry.HDRInfo();
@@ -527,28 +566,67 @@ public class MediaCodecVideoConvertor {
                             outputSurface = new OutputSurface(savedFilterState, null, paintPath, blurPath, mediaEntities, cropState, resultWidth, resultHeight, originalWidth, originalHeight, rotationValue, framerate, false, gradientTopColor, gradientBottomColor, hdrInfo, convertVideoParams);
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && hdrInfo != null && hdrInfo.getHDRType() != 0) {
                                 outputSurface.changeFragmentShader(
-                                        hdrFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, true, hdrInfo),
-                                        hdrFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, false, hdrInfo),
+                                        hdrFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, true, hdrInfo, 8, rotationValue == 90 || rotationValue == 270),
+                                        hdrFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, false, hdrInfo, 8, rotationValue == 90 || rotationValue == 270),
                                         false
                                 );
                             } else if (!isRound && Math.max(resultHeight, resultHeight) / (float) Math.max(originalHeight, originalWidth) < 0.9f) {
                                 outputSurface.changeFragmentShader(
-                                        createFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, true, isStory ? 0 : 3),
-                                        createFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, false, isStory ? 0 : 3),
+                                        createFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, true, 8, rotationValue == 90 || rotationValue == 270),
+                                        createFragmentShader(originalWidth, originalHeight, resultWidth, resultHeight, false, 8, rotationValue == 90 || rotationValue == 270),
                                         false
                                 );
                             }
                             decoder = getDecoderByFormat(videoFormat);
-                            decoder.configure(videoFormat, outputSurface.getSurface(), null, 0);
-                            decoder.start();
+                            if (!legacyCodecSetup) {
+                                setDecoderOperatingRate(videoFormat);
+                            }
+                            final String decoderMime = videoFormat.getString(MediaFormat.KEY_MIME);
+                            final int decoderWidth = videoFormat.getInteger(MediaFormat.KEY_WIDTH);
+                            final int decoderHeight = videoFormat.getInteger(MediaFormat.KEY_HEIGHT);
+                            ArrayList<String> decoderFallbacks = null;
+                            if (!acceptsSize(decoder.getCodecInfo(), decoderMime, decoderWidth, decoderHeight)) {
+                                final ArrayList<String> hardware = otherCodecs(decoderMime, false, decoder.getName(), decoderWidth, decoderHeight, true);
+                                if (!hardware.isEmpty()) {
+                                    FileLog.d("decoder " + decoder.getName() + " does not support " + decoderWidth + "x" + decoderHeight + ", trying " + hardware.get(0));
+                                    try {
+                                        final MediaCodec preferred = MediaCodec.createByCodecName(hardware.get(0));
+                                        decoder.release();
+                                        decoder = preferred;
+                                    } catch (Exception e) {
+                                        FileLog.e(e);
+                                    }
+                                }
+                            }
+                            Exception decoderError = null;
+                            while (true) {
+                                final String decoderName = decoder.getName();
+                                try {
+                                    decoder.configure(videoFormat, outputSurface.getSurface(), null, 0);
+                                    decoder.start();
+                                    break;
+                                } catch (Exception e) {
+                                    FileLog.e(e);
+                                    if (decoderError == null) {
+                                        decoderError = e;
+                                    }
+                                    decoder.release();
+                                    decoder = null;
+                                    if (decoderFallbacks == null) {
+                                        decoderFallbacks = otherCodecs(decoderMime, false, decoderName, decoderWidth, decoderHeight, false);
+                                    } else {
+                                        decoderFallbacks.remove(decoderName);
+                                    }
+                                    if (decoderFallbacks.isEmpty()) {
+                                        throw decoderError;
+                                    }
+                                    decoder = MediaCodec.createByCodecName(decoderFallbacks.remove(0));
+                                }
+                            }
 
                             ByteBuffer[] decoderInputBuffers = null;
                             ByteBuffer[] encoderOutputBuffers = null;
                             ByteBuffer[] encoderInputBuffers = null;
-                            if (Build.VERSION.SDK_INT < 21) {
-                                decoderInputBuffers = decoder.getInputBuffers();
-                                encoderOutputBuffers = encoder.getOutputBuffers();
-                            }
 
                             int maxBufferSize = 0;
 
@@ -619,29 +697,39 @@ public class MediaCodecVideoConvertor {
 
                             boolean audioEncoderDone = audioRecoder == null;
 
-                            boolean firstEncode = true;
-
                             checkConversionCanceled();
+
+                            encoderOutput = new EncoderOutput(encoder, muxer, w, h, startTime, durationS);
+                            if (!legacyCodecSetup) {
+                                drainer = new EncoderDrainer(encoderOutput);
+                                drainer.start();
+                            }
+                            if (avatarStartTime < 0 && !legacyCodecSetup) {
+                                // Avatar looping (currently always reset above) seeks the extractor and flushes the decoder, so it would keep feeding on this thread.
+                                feeder = new DecoderFeeder(extractor, decoder, videoIndex, copyAudioBuffer ? audioIndex : -1, muxer, audioTrackIndex, startTime, endTime, durationS, audioBuffer, maxBufferSize);
+                                feeder.start();
+                            }
 
                             while (!outputDone || (!copyAudioBuffer && !audioEncoderDone)) {
                                 checkConversionCanceled();
+                                rethrowWorkerError(feeder, drainer);
 
                                 if (audioRecoder != null) {
                                     audioEncoderDone = audioRecoder.step(muxer, audioTrackIndex);
                                 }
 
-                                if (!inputDone) {
+                                // Queue every free decoder input buffer without waiting, so the decoder works ahead
+                                // while frames are drawn and encoded instead of idling between them.
+                                for (int feedCount = 0; feeder == null && feedCount < MAX_DECODER_INPUTS_PER_LOOP && !inputDone; feedCount++) {
+                                    boolean fed = false;
                                     boolean eof = false;
                                     int index = extractor.getSampleTrackIndex();
                                     if (index == videoIndex) {
-                                        int inputBufIndex = decoder.dequeueInputBuffer(MEDIACODEC_TIMEOUT_DEFAULT);
+                                        int inputBufIndex = decoder.dequeueInputBuffer(0);
                                         if (inputBufIndex >= 0) {
+                                            fed = true;
                                             ByteBuffer inputBuf;
-                                            if (Build.VERSION.SDK_INT < 21) {
-                                                inputBuf = decoderInputBuffers[inputBufIndex];
-                                            } else {
-                                                inputBuf = decoder.getInputBuffer(inputBufIndex);
-                                            }
+                                            inputBuf = decoder.getInputBuffer(inputBufIndex);
                                             int chunkSize = extractor.readSampleData(inputBuf, 0);
                                             if (chunkSize < 0) {
                                                 decoder.queueInputBuffer(inputBufIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
@@ -652,6 +740,7 @@ public class MediaCodecVideoConvertor {
                                             }
                                         }
                                     } else if (copyAudioBuffer && audioIndex != -1 && index == audioIndex) {
+                                        fed = true;
                                         if (Build.VERSION.SDK_INT >= 28) {
                                             long size = extractor.getSampleSize();
                                             if (size > maxBufferSize) {
@@ -660,10 +749,6 @@ public class MediaCodecVideoConvertor {
                                             }
                                         }
                                         info.size = extractor.readSampleData(audioBuffer, 0);
-                                        if (Build.VERSION.SDK_INT < 21) {
-                                            audioBuffer.position(0);
-                                            audioBuffer.limit(info.size);
-                                        }
                                         if (info.size >= 0) {
                                             info.presentationTimeUs = extractor.getSampleTime();
                                             extractor.advance();
@@ -674,15 +759,7 @@ public class MediaCodecVideoConvertor {
                                         if (info.size > 0 && (endTime < 0 || info.presentationTimeUs < endTime)) {
                                             info.offset = 0;
                                             info.flags = extractor.getSampleFlags();
-                                            long availableSize = muxer.writeSampleData(audioTrackIndex, audioBuffer, info, false);
-                                            if (availableSize != 0) {
-                                                if (callback != null) {
-                                                    if (info.presentationTimeUs - startTime > currentPts) {
-                                                        currentPts = info.presentationTimeUs - startTime;
-                                                    }
-                                                    callback.didWriteData(availableSize, (currentPts / 1000f) / durationS);
-                                                }
-                                            }
+                                            muxer.writeSampleAndReport(audioTrackIndex, audioBuffer, info, false, info.presentationTimeUs - startTime, callback, durationS);
                                         }
                                     } else if (index == -1) {
                                         eof = true;
@@ -694,94 +771,24 @@ public class MediaCodecVideoConvertor {
                                             inputDone = true;
                                         }
                                     }
+                                    if (!fed) {
+                                        break;
+                                    }
                                 }
 
                                 boolean decoderOutputAvailable = !decoderDone;
-                                boolean encoderOutputAvailable = true;
+                                boolean encoderOutputAvailable = drainer == null;
                                 while (decoderOutputAvailable || encoderOutputAvailable) {
                                     checkConversionCanceled();
-                                    int encoderStatus = encoder.dequeueOutputBuffer(info, increaseTimeout ? MEDIACODEC_TIMEOUT_INCREASED : MEDIACODEC_TIMEOUT_DEFAULT);
-                                    if (encoderStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                                    rethrowWorkerError(feeder, drainer);
+                                    if (drainer == null) {
+                                        // While the decoder still produces frames, the encoder is only polled: waiting here
+                                        // left the decoder idle, and the decoder wait below keeps the loop from spinning.
+                                        if (encoderOutput.drain(increaseTimeout ? MEDIACODEC_TIMEOUT_INCREASED : decoderDone ? MEDIACODEC_TIMEOUT_DEFAULT : 0)) {
+                                            outputDone = encoderOutput.isDone();
+                                            continue;
+                                        }
                                         encoderOutputAvailable = false;
-                                    } else if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                                        if (Build.VERSION.SDK_INT < 21) {
-                                            encoderOutputBuffers = encoder.getOutputBuffers();
-                                        }
-                                    } else if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                                        MediaFormat newFormat = encoder.getOutputFormat();
-                                        if (videoTrackIndex == -5 && newFormat != null) {
-                                            videoTrackIndex = muxer.addTrack(newFormat, false);
-                                            if (newFormat.containsKey(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) && newFormat.getInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) == 1) {
-                                                ByteBuffer spsBuff = newFormat.getByteBuffer("csd-0");
-                                                ByteBuffer ppsBuff = newFormat.getByteBuffer("csd-1");
-                                                prependHeaderSize = (spsBuff == null ? 0 : spsBuff.limit()) + (ppsBuff == null ? 0 : ppsBuff.limit());
-                                            }
-                                        }
-                                    } else if (encoderStatus < 0) {
-                                        throw new RuntimeException("unexpected result from encoder.dequeueOutputBuffer: " + encoderStatus);
-                                    } else {
-                                        ByteBuffer encodedData;
-                                        if (Build.VERSION.SDK_INT < 21) {
-                                            encodedData = encoderOutputBuffers[encoderStatus];
-                                        } else {
-                                            encodedData = encoder.getOutputBuffer(encoderStatus);
-                                        }
-                                        if (encodedData == null) {
-                                            throw new RuntimeException("encoderOutputBuffer " + encoderStatus + " was null");
-                                        }
-                                        if (info.size > 1) {
-                                            if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                                                if (prependHeaderSize != 0 && (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
-                                                    info.offset += prependHeaderSize;
-                                                    info.size -= prependHeaderSize;
-                                                }
-                                                if (firstEncode && (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
-                                                    cutOfNalData(outputMimeType, encodedData, info);
-                                                    firstEncode = false;
-                                                }
-                                                long availableSize = muxer.writeSampleData(videoTrackIndex, encodedData, info, true);
-                                                if (availableSize != 0) {
-                                                    if (callback != null) {
-                                                        if (info.presentationTimeUs - startTime > currentPts) {
-                                                            currentPts = info.presentationTimeUs - startTime;
-                                                        }
-                                                        callback.didWriteData(availableSize, (currentPts / 1000f) / durationS);
-                                                    }
-                                                }
-                                            } else if (videoTrackIndex == -5) {
-                                                byte[] csd = new byte[info.size];
-                                                encodedData.limit(info.offset + info.size);
-                                                encodedData.position(info.offset);
-                                                encodedData.get(csd);
-                                                ByteBuffer sps = null;
-                                                ByteBuffer pps = null;
-                                                for (int a = info.size - 1; a >= 0; a--) {
-                                                    if (a > 3) {
-                                                        if (csd[a] == 1 && csd[a - 1] == 0 && csd[a - 2] == 0 && csd[a - 3] == 0) {
-                                                            sps = ByteBuffer.allocate(a - 3);
-                                                            pps = ByteBuffer.allocate(info.size - (a - 3));
-                                                            sps.put(csd, 0, a - 3).position(0);
-                                                            pps.put(csd, a - 3, info.size - (a - 3)).position(0);
-                                                            break;
-                                                        }
-                                                    } else {
-                                                        break;
-                                                    }
-                                                }
-
-                                                MediaFormat newFormat = MediaFormat.createVideoFormat(outputMimeType, w, h);
-                                                if (sps != null && pps != null) {
-                                                    newFormat.setByteBuffer("csd-0", sps);
-                                                    newFormat.setByteBuffer("csd-1", pps);
-                                                }
-                                                videoTrackIndex = muxer.addTrack(newFormat, false);
-                                            }
-                                        }
-                                        outputDone = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                                        encoder.releaseOutputBuffer(encoderStatus, false);
-                                    }
-                                    if (encoderStatus != MediaCodec.INFO_TRY_AGAIN_LATER) {
-                                        continue;
                                     }
 
                                     if (!decoderDone) {
@@ -803,6 +810,9 @@ public class MediaCodecVideoConvertor {
                                             long originalPresentationTime = info.presentationTimeUs;
                                             if (endTime > 0 && originalPresentationTime >= endTime) {
                                                 inputDone = true;
+                                                if (feeder != null) {
+                                                    feeder.stopFeeding = true;
+                                                }
                                                 decoderDone = true;
                                                 doRender = false;
                                                 info.flags |= MediaCodec.BUFFER_FLAG_END_OF_STREAM;
@@ -863,6 +873,8 @@ public class MediaCodecVideoConvertor {
                                                 }
                                                 if (!errorWait) {
                                                     outputSurface.drawImage(info.presentationTimeUs * 1000);
+                                                    // A failed encoder may not take the frame, and the swap would wait for it forever.
+                                                    rethrowWorkerError(feeder, drainer);
                                                     inputSurface.setPresentationTime(info.presentationTimeUs * 1000);
                                                     inputSurface.swapBuffers();
                                                 }
@@ -875,6 +887,12 @@ public class MediaCodecVideoConvertor {
                                                 encoder.signalEndOfInputStream();
                                             }
                                         }
+                                    }
+                                }
+                                if (drainer != null) {
+                                    outputDone = encoderOutput.isDone();
+                                    if (decoderDone && !outputDone) {
+                                        drainer.join(5);
                                     }
                                 }
                             }
@@ -890,6 +908,28 @@ public class MediaCodecVideoConvertor {
                             error = true;
                         }
 
+                        if (feeder != null) {
+                            feeder.finish();
+                        }
+                        if (drainer != null) {
+                            drainer.finish();
+                        }
+                        if (!error) {
+                            // The drainer keeps going to the encoder's end of stream after a failed write, so the
+                            // loop can end without having seen it.
+                            try {
+                                rethrowWorkerError(feeder, drainer);
+                            } catch (RuntimeException e) {
+                                if (e instanceof IllegalStateException && !increaseTimeout) {
+                                    repeatWithIncreasedTimeout = true;
+                                }
+                                FileLog.e(e);
+                                error = true;
+                            }
+                        }
+                        if (encoderOutput != null) {
+                            videoTrackIndex = encoderOutput.getTrackIndex();
+                        }
                         extractor.unselectTrack(videoIndex);
                         if (decoder != null) {
                             decoder.stop();
@@ -927,6 +967,12 @@ public class MediaCodecVideoConvertor {
             FileLog.e("bitrate: " + bitrate + " framerate: " + framerate + " size: " + resultHeight + "x" + resultWidth);
             FileLog.e(e);
         } finally {
+            if (feeder != null) {
+                feeder.finish();
+            }
+            if (drainer != null) {
+                drainer.finish();
+            }
             if (extractor != null) {
                 extractor.release();
             }
@@ -966,6 +1012,12 @@ public class MediaCodecVideoConvertor {
                 }
                 inputSurface = null;
             }
+        }
+
+        if (error && !legacyCodecSetup && (callback == null || !callback.checkConversionCanceled())) {
+            FileLog.e("conversion failed, retrying without codec speedups");
+            legacyCodecSetup = true;
+            return convertVideoInternal(convertVideoParams, increaseTimeout, triesCount + 1);
         }
 
         if (repeatWithIncreasedTimeout) {
@@ -1078,12 +1130,295 @@ public class MediaCodecVideoConvertor {
         return encoder.getName().equals("c2.mtk.avc.encoder");
     }
 
+    // Reads the source and feeds the decoder on its own thread: extractor reads and queueing input
+    // are blocking calls into the codec service, and on the converter thread they delayed every
+    // frame. Mirrors the in-loop feeding, which remains for the avatar loop mode.
+    private class DecoderFeeder extends Thread {
+        private final MediaExtractor extractor;
+        private final MediaCodec decoder;
+        private final int videoIndex;
+        private final int audioIndex;
+        private final Muxer muxer;
+        private final int audioTrackIndex;
+        private final long startTime;
+        private final long endTime;
+        private final float durationS;
+        private ByteBuffer audioBuffer;
+        private int maxBufferSize;
+        volatile boolean stopFeeding;
+        volatile Throwable error;
+
+        DecoderFeeder(MediaExtractor extractor, MediaCodec decoder, int videoIndex, int audioIndex, Muxer muxer, int audioTrackIndex, long startTime, long endTime, float durationS, ByteBuffer audioBuffer, int maxBufferSize) {
+            super("DecoderFeeder");
+            this.extractor = extractor;
+            this.decoder = decoder;
+            this.videoIndex = videoIndex;
+            this.audioIndex = audioIndex;
+            this.muxer = muxer;
+            this.audioTrackIndex = audioTrackIndex;
+            this.startTime = startTime;
+            this.endTime = endTime;
+            this.durationS = durationS;
+            this.audioBuffer = audioBuffer;
+            this.maxBufferSize = maxBufferSize;
+        }
+
+        @Override
+        public void run() {
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            try {
+                while (!stopFeeding && (callback == null || !callback.checkConversionCanceled())) {
+                    int index = extractor.getSampleTrackIndex();
+                    if (index == videoIndex) {
+                        int inputBufIndex = decoder.dequeueInputBuffer(MEDIACODEC_TIMEOUT_DEFAULT);
+                        if (inputBufIndex < 0) {
+                            continue;
+                        }
+                        ByteBuffer inputBuf = decoder.getInputBuffer(inputBufIndex);
+                        int chunkSize = extractor.readSampleData(inputBuf, 0);
+                        if (chunkSize < 0) {
+                            decoder.queueInputBuffer(inputBufIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            break;
+                        }
+                        decoder.queueInputBuffer(inputBufIndex, 0, chunkSize, extractor.getSampleTime(), 0);
+                        extractor.advance();
+                    } else if (audioIndex != -1 && index == audioIndex) {
+                        if (Build.VERSION.SDK_INT >= 28) {
+                            long size = extractor.getSampleSize();
+                            if (size > maxBufferSize) {
+                                maxBufferSize = (int) (size + 1024);
+                                audioBuffer = ByteBuffer.allocateDirect(maxBufferSize);
+                            }
+                        }
+                        info.size = extractor.readSampleData(audioBuffer, 0);
+                        if (info.size < 0) {
+                            break;
+                        }
+                        info.presentationTimeUs = extractor.getSampleTime();
+                        extractor.advance();
+                        if (info.size > 0 && (endTime < 0 || info.presentationTimeUs < endTime)) {
+                            info.offset = 0;
+                            info.flags = extractor.getSampleFlags();
+                            muxer.writeSampleAndReport(audioTrackIndex, audioBuffer, info, false, info.presentationTimeUs - startTime, callback, durationS);
+                        }
+                    } else if (index == -1) {
+                        while (!stopFeeding) {
+                            int inputBufIndex = decoder.dequeueInputBuffer(MEDIACODEC_TIMEOUT_DEFAULT);
+                            if (inputBufIndex >= 0) {
+                                decoder.queueInputBuffer(inputBufIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                                break;
+                            }
+                        }
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+            } catch (Throwable e) {
+                error = e;
+            }
+        }
+
+        /** Must return before the decoder is released and the extractor is closed. */
+        void finish() {
+            stopFeeding = true;
+            boolean interrupted = false;
+            while (isAlive()) {
+                try {
+                    join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /** Moves encoded video into the muxer. Called from {@link EncoderDrainer} or, without one, from the converter thread. */
+    private final class EncoderOutput {
+        private final MediaCodec encoder;
+        private final Muxer muxer;
+        private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        private final int width;
+        private final int height;
+        private final long startTime;
+        private final float durationS;
+        private int trackIndex = -5;
+        private int prependHeaderSize;
+        private boolean firstEncode = true;
+        private boolean discard;
+        private volatile boolean done;
+
+        EncoderOutput(MediaCodec encoder, Muxer muxer, int width, int height, long startTime, float durationS) {
+            this.encoder = encoder;
+            this.muxer = muxer;
+            this.width = width;
+            this.height = height;
+            this.startTime = startTime;
+            this.durationS = durationS;
+        }
+
+        boolean isDone() {
+            return done;
+        }
+
+        int getTrackIndex() {
+            return trackIndex;
+        }
+
+        /** After a failed write the encoder is only kept moving: its buffers are freed unwritten. */
+        void discardFromNowOn() {
+            discard = true;
+        }
+
+        /** Handles one encoder output event; false when there was none within the timeout. */
+        boolean drain(long timeoutUs) throws Exception {
+            final int encoderStatus = encoder.dequeueOutputBuffer(info, timeoutUs);
+            if (encoderStatus == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                return false;
+            }
+            if (encoderStatus == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                return true;
+            }
+            if (encoderStatus == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                MediaFormat newFormat = encoder.getOutputFormat();
+                if (trackIndex == -5 && newFormat != null) {
+                    trackIndex = muxer.addTrack(newFormat, false);
+                    if (newFormat.containsKey(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) && newFormat.getInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES) == 1) {
+                        ByteBuffer spsBuff = newFormat.getByteBuffer("csd-0");
+                        ByteBuffer ppsBuff = newFormat.getByteBuffer("csd-1");
+                        prependHeaderSize = (spsBuff == null ? 0 : spsBuff.limit()) + (ppsBuff == null ? 0 : ppsBuff.limit());
+                    }
+                }
+                return true;
+            }
+            if (encoderStatus < 0) {
+                throw new RuntimeException("unexpected result from encoder.dequeueOutputBuffer: " + encoderStatus);
+            }
+            ByteBuffer encodedData = encoder.getOutputBuffer(encoderStatus);
+            if (encodedData == null) {
+                throw new RuntimeException("encoderOutputBuffer " + encoderStatus + " was null");
+            }
+            if (info.size > 1 && !discard) {
+                if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    if (prependHeaderSize != 0 && (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        info.offset += prependHeaderSize;
+                        info.size -= prependHeaderSize;
+                    }
+                    if (firstEncode && (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                        cutOfNalData(outputMimeType, encodedData, info);
+                        firstEncode = false;
+                    }
+                    muxer.writeSampleAndReport(trackIndex, encodedData, info, true, info.presentationTimeUs - startTime, callback, durationS);
+                } else if (trackIndex == -5) {
+                    byte[] csd = new byte[info.size];
+                    encodedData.limit(info.offset + info.size);
+                    encodedData.position(info.offset);
+                    encodedData.get(csd);
+                    ByteBuffer sps = null;
+                    ByteBuffer pps = null;
+                    for (int a = info.size - 1; a >= 0; a--) {
+                        if (a > 3) {
+                            if (csd[a] == 1 && csd[a - 1] == 0 && csd[a - 2] == 0 && csd[a - 3] == 0) {
+                                sps = ByteBuffer.allocate(a - 3);
+                                pps = ByteBuffer.allocate(info.size - (a - 3));
+                                sps.put(csd, 0, a - 3).position(0);
+                                pps.put(csd, a - 3, info.size - (a - 3)).position(0);
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+
+                    MediaFormat newFormat = MediaFormat.createVideoFormat(outputMimeType, width, height);
+                    if (sps != null && pps != null) {
+                        newFormat.setByteBuffer("csd-0", sps);
+                        newFormat.setByteBuffer("csd-1", pps);
+                    }
+                    trackIndex = muxer.addTrack(newFormat, false);
+                }
+            }
+            final boolean endOfStream = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+            encoder.releaseOutputBuffer(encoderStatus, false);
+            if (endOfStream) {
+                done = true;
+            }
+            return true;
+        }
+    }
+
+    // Drains the encoder on its own thread, as Media3 Transformer does: writing a sample then overlaps drawing
+    // the next frame instead of running between frames, and the encoder never waits for the converter thread
+    // to free its output buffers. It runs until the encoder's end of stream or finish(), also after an error or a
+    // cancel: an encoder whose output is not freed blocks the converter's eglSwapBuffers, where nothing checks them.
+    private final class EncoderDrainer extends Thread {
+        private static final long DRAIN_TIMEOUT_US = 10_000;
+        private final EncoderOutput output;
+        private volatile boolean stopped;
+        private volatile Throwable error;
+
+        EncoderDrainer(EncoderOutput output) {
+            super("EncoderDrainer");
+            this.output = output;
+        }
+
+        @Override
+        public void run() {
+            while (!stopped && !output.isDone()) {
+                try {
+                    output.drain(DRAIN_TIMEOUT_US);
+                } catch (Throwable e) {
+                    if (error == null) {
+                        error = e;
+                    }
+                    output.discardFromNowOn();
+                    if (e instanceof IllegalStateException) {
+                        // A failed dequeue returns at once; the codec may still recover enough to free buffers.
+                        SystemClock.sleep(DRAIN_TIMEOUT_US / 1000);
+                    }
+                }
+            }
+        }
+
+        /** Rethrows a drain failure on the converter thread; a RuntimeException keeps its type for the retry rules. */
+        void rethrowError() {
+            final Throwable e = error;
+            if (e == null) {
+                return;
+            }
+            if (e instanceof RuntimeException) {
+                throw (RuntimeException) e;
+            }
+            throw new RuntimeException(e);
+        }
+
+        /** Must return before the encoder is stopped and before the movie is finished. */
+        void finish() {
+            stopped = true;
+            boolean interrupted = false;
+            while (isAlive()) {
+                try {
+                    join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     public static class Muxer {
 
         public final MP4Builder mp4Builder;
         public final MediaMuxer mediaMuxer;
 
         private boolean started = false;
+        private long reportedPts;
 
         public Muxer(MP4Builder mp4Builder) {
             this.mp4Builder = mp4Builder;
@@ -1094,7 +1429,7 @@ public class MediaCodecVideoConvertor {
             this.mediaMuxer = mediaMuxer;
         }
 
-        public int addTrack(MediaFormat format, boolean isAudio) {
+        public synchronized int addTrack(MediaFormat format, boolean isAudio) {
             if (mediaMuxer != null) {
                 return mediaMuxer.addTrack(format);
             } else if (mp4Builder != null) {
@@ -1103,7 +1438,9 @@ public class MediaCodecVideoConvertor {
             return 0;
         }
 
-        public long writeSampleData(int trackIndex, ByteBuffer byteBuf, MediaCodec.BufferInfo bufferInfo, boolean writeLength) throws Exception {
+        // Synchronized: video is written by EncoderDrainer or the converter thread, copied audio by DecoderFeeder,
+        // recoded audio by the converter thread.
+        public synchronized long writeSampleData(int trackIndex, ByteBuffer byteBuf, MediaCodec.BufferInfo bufferInfo, boolean writeLength) throws Exception {
             if (mediaMuxer != null) {
                 if (!started) {
                     mediaMuxer.start();
@@ -1117,7 +1454,21 @@ public class MediaCodecVideoConvertor {
             return 0;
         }
 
-        public long getLastFrameTimestamp(int trackIndex, MediaCodec.BufferInfo bufferInfo) {
+        /**
+         * Writes a sample and reports the written size under one lock, so the listener gets growing sizes and
+         * progress in order whichever thread wrote. Progress follows the furthest sample of any track.
+         */
+        synchronized void writeSampleAndReport(int trackIndex, ByteBuffer byteBuf, MediaCodec.BufferInfo bufferInfo, boolean writeLength, long ptsFromStart, MediaController.VideoConvertorListener callback, float durationS) throws Exception {
+            final long availableSize = writeSampleData(trackIndex, byteBuf, bufferInfo, writeLength);
+            if (ptsFromStart > reportedPts) {
+                reportedPts = ptsFromStart;
+            }
+            if (availableSize != 0 && callback != null) {
+                callback.didWriteData(availableSize, (reportedPts / 1000f) / durationS);
+            }
+        }
+
+        public synchronized long getLastFrameTimestamp(int trackIndex, MediaCodec.BufferInfo bufferInfo) {
             if (mediaMuxer != null) {
                 return bufferInfo.presentationTimeUs;
             } else if (mp4Builder != null) {
@@ -1134,7 +1485,7 @@ public class MediaCodecVideoConvertor {
             }
         }
 
-        public void finishMovie() throws Exception {
+        public synchronized void finishMovie() throws Exception {
             if (mediaMuxer != null) {
                 mediaMuxer.stop();
                 mediaMuxer.release();
@@ -1223,10 +1574,6 @@ public class MediaCodecVideoConvertor {
                     muxerTrackIndex = -1;
                 }
                 if (muxerTrackIndex != -1) {
-                    if (Build.VERSION.SDK_INT < 21) {
-                        buffer.position(0);
-                        buffer.limit(info.size);
-                    }
                     if (index != audioTrackIndex) {
                         byte[] array = buffer.array();
                         if (array != null) {
@@ -1299,6 +1646,16 @@ public class MediaCodecVideoConvertor {
         return -1;
     }
 
+    /** Rethrows a feeder or drainer failure on the converter thread; a RuntimeException keeps its type for the retry rules. */
+    private static void rethrowWorkerError(DecoderFeeder feeder, EncoderDrainer drainer) {
+        if (feeder != null && feeder.error != null) {
+            throw feeder.error instanceof RuntimeException ? (RuntimeException) feeder.error : new RuntimeException(feeder.error);
+        }
+        if (drainer != null) {
+            drainer.rethrowError();
+        }
+    }
+
     private void checkConversionCanceled() {
         if (callback != null && callback.checkConversionCanceled())
             throw new ConversionCanceledException();
@@ -1310,84 +1667,230 @@ public class MediaCodecVideoConvertor {
             final int dstWidth,
             final int dstHeight,
             boolean external,
-            StoryEntry.HDRInfo hdrInfo
+            StoryEntry.HDRInfo hdrInfo,
+            int maxSamplesPerAxis,
+            boolean isRotated
     ) {
-        if (external) {
-            String shaderCode;
-            if (hdrInfo.getHDRType() == 1) {
-                shaderCode = AndroidUtilities.readRes(R.raw.hdr2sdr_hlg);
-            } else {
-                shaderCode = AndroidUtilities.readRes(R.raw.hdr2sdr_pq);
-            }
-            shaderCode = shaderCode.replace("$dstWidth", dstWidth + ".0");
-            shaderCode = shaderCode.replace("$dstHeight", dstHeight + ".0");
-            // TODO(@dkaraush): use minlum/maxlum
-            return shaderCode + "\n" +
-                    "varying vec2 vTextureCoord;\n" +
-                    "void main() {\n" +
-                    "    gl_FragColor = TEX(vTextureCoord);\n" +
-                    "}";
-        } else {
-            return "precision mediump float;\n" +
-                    "varying vec2 vTextureCoord;\n" +
-                    "uniform sampler2D sTexture;\n" +
-                    "void main() {\n" +
-                    "    gl_FragColor = texture2D(sTexture, vTextureCoord);\n" +
-                    "}\n";
+        if (!external) {
+            return createFragmentShader(
+                    srcWidth,
+                    srcHeight,
+                    dstWidth,
+                    dstHeight,
+                    false,
+                    maxSamplesPerAxis,
+                    isRotated
+            );
         }
+
+        int sourceAlignedDstWidth = isRotated ? dstHeight : dstWidth;
+        int sourceAlignedDstHeight = isRotated ? dstWidth : dstHeight;
+
+        float ratioX = (float) srcWidth / (float) sourceAlignedDstWidth;
+        float ratioY = (float) srcHeight / (float) sourceAlignedDstHeight;
+
+        int samplesX = Math.max(1, Math.round(ratioX));
+        int samplesY = Math.max(1, Math.round(ratioY));
+
+        if (SharedConfig.deviceIsAverage()) {
+            samplesX = 1;
+            samplesY = 1;
+        }
+
+        samplesX = Math.min(maxSamplesPerAxis, samplesX);
+        samplesY = Math.min(maxSamplesPerAxis, samplesY);
+
+        float kernelScaleX = ratioX / samplesX;
+        float kernelScaleY = ratioY / samplesY;
+
+        float offsetX = -(samplesX - 1) / 2f;
+        float offsetY = -(samplesY - 1) / 2f;
+
+        if ((samplesX & 1) == 0) {
+            offsetX += 0.01f;
+        }
+        if ((samplesY & 1) == 0) {
+            offsetY += 0.01f;
+        }
+
+        float weightsum = samplesX * samplesY;
+
+        FileLog.d(
+                "HDR source size " + srcWidth + "x" + srcHeight
+                        + "    dest size " + dstWidth + "x" + dstHeight
+                        + "   rotated " + isRotated
+                        + "   ratio " + ratioX + "x" + ratioY
+                        + "   samples " + samplesX + "x" + samplesY
+                        + "   kernel scale " + kernelScaleX + "x" + kernelScaleY
+        );
+
+        String offsetXStr = glslFloat(offsetX);
+        String offsetYStr = glslFloat(offsetY);
+        String kernelScaleXStr = glslFloat(kernelScaleX);
+        String kernelScaleYStr = glslFloat(kernelScaleY);
+        String weightsumStr = glslFloat(weightsum);
+        String pixelSizeXStr = glslFloat(1f / srcWidth);
+        String pixelSizeYStr = glslFloat(1f / srcHeight);
+
+        String shaderCode;
+        if (hdrInfo.getHDRType() == 1) {
+            shaderCode = AndroidUtilities.readRes(R.raw.hdr2sdr_hlg);
+        } else {
+            shaderCode = AndroidUtilities.readRes(R.raw.hdr2sdr_pq);
+        }
+
+        // TODO(@dkaraush): use minlum/maxlum
+        return shaderCode + "\n" +
+                "varying vec2 vTextureCoord;\n" +
+                "const float offsetX = " + offsetXStr + ";\n" +
+                "const float offsetY = " + offsetYStr + ";\n" +
+                "const float kernelScaleX = " + kernelScaleXStr + ";\n" +
+                "const float kernelScaleY = " + kernelScaleYStr + ";\n" +
+                "const float weightsum = " + weightsumStr + ";\n" +
+                "const float pixelSizeX = " + pixelSizeXStr + ";\n" +
+                "const float pixelSizeY = " + pixelSizeYStr + ";\n" +
+                "void main() {\n" +
+                "    vec3 accumulation = vec3(0.0);\n" +
+                "    for (int i = 0; i < " + samplesX + "; ++i) {\n" +
+                "        for (int j = 0; j < " + samplesY + "; ++j) {\n" +
+                "            float x = (offsetX + float(i)) * kernelScaleX;\n" +
+                "            float y = (offsetY + float(j)) * kernelScaleY;\n" +
+                "            vec2 uv = vTextureCoord + vec2(\n" +
+                "                    x * pixelSizeX,\n" +
+                "                    y * pixelSizeY\n" +
+                "            );\n" +
+                "            accumulation += TEX(uv).rgb;\n" +
+                "        }\n" +
+                "    }\n" +
+                "    gl_FragColor = vec4(accumulation / weightsum, 1.0);\n" +
+                "}\n";
+    }
+
+    private static String glslFloat(float value) {
+        // Avoid locale-dependent formatting (comma decimal separator) and scientific notation,
+        // which some GLSL ES compilers reject.
+        boolean negative = value < 0;
+        if (negative) {
+            value = -value;
+        }
+        long scaled = Math.round(value * 1000000f); // 6 decimal places
+        long intPart = scaled / 1000000L;
+        long fracPart = scaled % 1000000L;
+
+        StringBuilder sb = new StringBuilder();
+        if (negative) {
+            sb.append('-');
+        }
+        sb.append(intPart);
+        sb.append('.');
+        String fracStr = String.valueOf(fracPart);
+        for (int i = fracStr.length(); i < 6; i++) {
+            sb.append('0');
+        }
+        sb.append(fracStr);
+        return sb.toString();
     }
 
     private static String createFragmentShader(
             final int srcWidth,
             final int srcHeight,
             final int dstWidth,
-            final int dstHeight, boolean external, int maxKernelRadius) {
+            final int dstHeight,
+            boolean external,
+            int maxSamplesPerAxis,
+            boolean isRotated
+    ) {
+        int sourceAlignedDstWidth = isRotated ? dstHeight : dstWidth;
+        int sourceAlignedDstHeight = isRotated ? dstWidth : dstHeight;
 
-        final float kernelSize = Utilities.clamp((float) (Math.max(srcWidth, srcHeight) / (float) Math.max(dstHeight, dstWidth)) * 0.8f, 2f, 1f);
-        int kernelRadius = (int) kernelSize;
-        if (kernelRadius > 1 && SharedConfig.deviceIsAverage()) {
-            kernelRadius = 1;
+        float ratioX = (float) srcWidth / (float) sourceAlignedDstWidth;
+        float ratioY = (float) srcHeight / (float) sourceAlignedDstHeight;
+
+        int samplesX = Math.max(1, Math.round(ratioX));
+        int samplesY = Math.max(1, Math.round(ratioY));
+
+        if (SharedConfig.deviceIsAverage()) {
+            samplesX = 1;
+            samplesY = 1;
         }
-        kernelRadius = Math.min(maxKernelRadius, kernelRadius);
-        FileLog.d("source size " + srcWidth + "x" + srcHeight + "    dest size " + dstWidth + dstHeight + "   kernelRadius " + kernelRadius);
+        samplesX = Math.min(maxSamplesPerAxis, samplesX);
+        samplesY = Math.min(maxSamplesPerAxis, samplesY);
+
+        float kernelScaleX = ratioX / samplesX;
+        float kernelScaleY = ratioY / samplesY;
+
+        float offsetX = -(samplesX - 1) / 2f;
+        float offsetY = -(samplesY - 1) / 2f;
+
+        if ((samplesX & 1) == 0) {
+            offsetX += 0.01f;
+        }
+        if ((samplesY & 1) == 0) {
+            offsetY += 0.01f;
+        }
+
+        float weightsum = samplesX * samplesY;
+
+        FileLog.d(
+                "source size " + srcWidth + "x" + srcHeight
+                        + "    dest size " + dstWidth + "x" + dstHeight
+                        + "   rotated " + isRotated
+                        + "   ratio " + ratioX + "x" + ratioY
+                        + "   samples " + samplesX + "x" + samplesY
+                        + "   kernel scale " + kernelScaleX + "x" + kernelScaleY
+        );
+
+        String offsetXStr = glslFloat(offsetX);
+        String offsetYStr = glslFloat(offsetY);
+        String kernelScaleXStr = glslFloat(kernelScaleX);
+        String kernelScaleYStr = glslFloat(kernelScaleY);
+        String weightsumStr = glslFloat(weightsum);
+        String pixelSizeXStr = glslFloat(1f / srcWidth);
+        String pixelSizeYStr = glslFloat(1f / srcHeight);
+
+        String textureHeader;
+        String textureSampler;
+
         if (external) {
-            return "#extension GL_OES_EGL_image_external : require\n" +
-                    "precision mediump float;\n" +
-                    "varying vec2 vTextureCoord;\n" +
-                    "const float kernel = " + kernelRadius + ".0;\n" +
-                    "const float pixelSizeX = 1.0 / " + srcWidth + ".0;\n" +
-                    "const float pixelSizeY = 1.0 / " + srcHeight + ".0;\n" +
-                    "uniform samplerExternalOES sTexture;\n" +
-                    "void main() {\n" +
-                    "vec3 accumulation = vec3(0);\n" +
-                    "vec3 weightsum = vec3(0);\n" +
-                    "for (float x = -kernel; x <= kernel; x++){\n" +
-                    "   for (float y = -kernel; y <= kernel; y++){\n" +
-                    "       accumulation += texture2D(sTexture, vTextureCoord + vec2(x * pixelSizeX, y * pixelSizeY)).xyz;\n" +
-                    "       weightsum += 1.0;\n" +
-                    "   }\n" +
-                    "}\n" +
-                    "gl_FragColor = vec4(accumulation / weightsum, 1.0);\n" +
-                    "}\n";
+            textureHeader =
+                    "#extension GL_OES_EGL_image_external : require\n" +
+                            "uniform samplerExternalOES sTexture;\n";
+
+            textureSampler =
+                    "texture2D(sTexture, uv).rgb";
         } else {
-            return "precision mediump float;\n" +
-                    "varying vec2 vTextureCoord;\n" +
-                    "const float kernel = " + kernelRadius + ".0;\n" +
-                    "const float pixelSizeX = 1.0 / " + srcHeight + ".0;\n" +
-                    "const float pixelSizeY = 1.0 / " + srcWidth + ".0;\n" +
-                    "uniform sampler2D sTexture;\n" +
-                    "void main() {\n" +
-                    "vec3 accumulation = vec3(0);\n" +
-                    "vec3 weightsum = vec3(0);\n" +
-                    "for (float x = -kernel; x <= kernel; x++){\n" +
-                    "   for (float y = -kernel; y <= kernel; y++){\n" +
-                    "       accumulation += texture2D(sTexture, vTextureCoord + vec2(x * pixelSizeX, y * pixelSizeY)).xyz;\n" +
-                    "       weightsum += 1.0;\n" +
-                    "   }\n" +
-                    "}\n" +
-                    "gl_FragColor = vec4(accumulation / weightsum, 1.0);\n" +
-                    "}\n";
+            textureHeader =
+                    "uniform sampler2D sTexture;\n";
+
+            textureSampler =
+                    "texture2D(sTexture, uv).rgb";
         }
+
+        return textureHeader +
+                "precision highp float;\n" +
+                "varying vec2 vTextureCoord;\n" +
+                "const float offsetX = " + offsetXStr + ";\n" +
+                "const float offsetY = " + offsetYStr + ";\n" +
+                "const float kernelScaleX = " + kernelScaleXStr + ";\n" +
+                "const float kernelScaleY = " + kernelScaleYStr + ";\n" +
+                "const float weightsum = " + weightsumStr + ";\n" +
+                "const float pixelSizeX = " + pixelSizeXStr + ";\n" +
+                "const float pixelSizeY = " + pixelSizeYStr + ";\n" +
+                "void main() {\n" +
+                "    vec3 accumulation = vec3(0.0);\n" +
+                "    for (int i = 0; i < " + samplesX + "; ++i) {\n" +
+                "        for (int j = 0; j < " + samplesY + "; ++j) {\n" +
+                "            float x = (offsetX + float(i)) * kernelScaleX;\n" +
+                "            float y = (offsetY + float(j)) * kernelScaleY;\n" +
+                "            vec2 uv = vTextureCoord + vec2(\n" +
+                "                    x * pixelSizeX,\n" +
+                "                    y * pixelSizeY\n" +
+                "            );\n" +
+                "            accumulation += " + textureSampler + ";\n" +
+                "        }\n" +
+                "    }\n" +
+                "    gl_FragColor = vec4(accumulation / weightsum, 1.0);\n" +
+                "}\n";
     }
 
 
@@ -1396,6 +1899,137 @@ public class MediaCodecVideoConvertor {
         public ConversionCanceledException() {
             super("canceled conversion");
         }
+    }
+
+    // Without these, codecs may run at real-time speed. Values follow Media3 Transformer's
+    // DefaultEncoderFactory and DefaultDecoderFactory, including their device workarounds.
+    private static void setEncoderOperatingRate(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < 25) {
+            return;
+        }
+        format.setInteger(MediaFormat.KEY_PRIORITY, 1);
+        if (Build.VERSION.SDK_INT == 26) {
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, 30);
+        } else if (Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 34 && isSocModel("SM8550", "SM7450", "SM6450", "SC9863A", "T612", "T606", "T603")) {
+            // These encoders fail to configure with an operating rate close to Integer.MAX_VALUE.
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, 1000);
+        } else {
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Integer.MAX_VALUE);
+        }
+    }
+
+    private static void setDecoderOperatingRate(MediaFormat format) {
+        if (Build.VERSION.SDK_INT < 25) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31 && isSocModel("s5e8835", "SA8155P")) {
+            // These decoders fail to configure with an operating rate but no priority.
+            format.setInteger(MediaFormat.KEY_PRIORITY, 1);
+        }
+        format.setInteger(MediaFormat.KEY_OPERATING_RATE, 10000);
+    }
+
+    private static boolean isSocModel(String... models) {
+        if (Build.VERSION.SDK_INT < 31) {
+            return false;
+        }
+        for (String model : models) {
+            if (model.equals(Build.SOC_MODEL)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Lowers the bitrate to the encoder's maximum; never raises it, since size estimates rely on it. */
+    private static void limitBitrate(MediaCodec encoder, String mime, MediaFormat format, int requestedBitrate) {
+        int bitrate = requestedBitrate;
+        try {
+            final MediaCodecInfo.VideoCapabilities capabilities = encoder.getCodecInfo().getCapabilitiesForType(mime).getVideoCapabilities();
+            if (capabilities != null) {
+                bitrate = Math.min(bitrate, capabilities.getBitrateRange().getUpper());
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        format.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        if (format.containsKey("max-bitrate")) {
+            format.setInteger("max-bitrate", bitrate);
+        }
+    }
+
+    /**
+     * Whether the capabilities accept the size. They under-declare (landscape-only ranges, unaligned sizes), so the
+     * size counts as accepted in either orientation and aligned to 16, and when the capabilities can't be read.
+     */
+    private static boolean acceptsSize(MediaCodecInfo codecInfo, String mime, int width, int height) {
+        try {
+            final MediaCodecInfo.VideoCapabilities capabilities = codecInfo.getCapabilitiesForType(mime).getVideoCapabilities();
+            if (capabilities == null) {
+                return true;
+            }
+            final int alignedWidth = (width + 15) / 16 * 16, alignedHeight = (height + 15) / 16 * 16;
+            return capabilities.isSizeSupported(width, height) || capabilities.isSizeSupported(height, width)
+                || capabilities.isSizeSupported(alignedWidth, alignedHeight) || capabilities.isSizeSupported(alignedHeight, alignedWidth);
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private static boolean isSoftwareOnly(MediaCodecInfo codecInfo) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            return codecInfo.isSoftwareOnly();
+        }
+        final String name = codecInfo.getName().toLowerCase();
+        return name.startsWith("omx.google.") || name.startsWith("omx.ffmpeg.") || name.startsWith("omx.sec.") && name.contains(".sw.")
+            || name.equals("omx.qcom.video.decoder.hevcswvdec") || name.startsWith("c2.android.") || name.startsWith("c2.google.")
+            || !name.startsWith("omx.") && !name.startsWith("c2.");
+    }
+
+    /**
+     * Codecs to fall back to: the others for the type that accept the size, in the vendor's order with hardware ones
+     * first. Secure, tunneled-only and alias entries are left out.
+     */
+    private static ArrayList<String> otherCodecs(String mime, boolean encoder, String exclude, int width, int height, boolean hardwareOnly) {
+        final ArrayList<String> hardware = new ArrayList<>();
+        final ArrayList<String> software = new ArrayList<>();
+        try {
+            for (MediaCodecInfo codecInfo : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (codecInfo.isEncoder() != encoder || codecInfo.getName().equals(exclude) || codecInfo.getName().endsWith(".secure")) {
+                    continue;
+                }
+                if (Build.VERSION.SDK_INT >= 29 && codecInfo.isAlias()) {
+                    continue;
+                }
+                String type = null;
+                for (String supported : codecInfo.getSupportedTypes()) {
+                    if (supported.equalsIgnoreCase(mime)) {
+                        type = supported;
+                        break;
+                    }
+                }
+                if (type == null) {
+                    continue;
+                }
+                final MediaCodecInfo.CodecCapabilities capabilities = codecInfo.getCapabilitiesForType(type);
+                if (capabilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback)
+                    || capabilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_TunneledPlayback)
+                    || !acceptsSize(codecInfo, type, width, height)) {
+                    continue;
+                }
+                if (isSoftwareOnly(codecInfo)) {
+                    software.add(codecInfo.getName());
+                } else {
+                    hardware.add(codecInfo.getName());
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        if (!hardwareOnly) {
+            hardware.addAll(software);
+        }
+        return hardware;
     }
 
     @NonNull

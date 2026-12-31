@@ -24,7 +24,7 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.voip.VoIPService;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 
 import java.util.Random;
@@ -81,7 +81,7 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
         blobDrawable.generateBlob();
         blobDrawable2.generateBlob();
 
-        bigMicDrawable = new RLottieDrawable(R.raw.voice_outlined, "" + R.raw.voice_outlined, AndroidUtilities.dp(22), AndroidUtilities.dp(30), true, null);
+        bigMicDrawable = new RLottieDrawable(R.raw.voice_outlined, AndroidUtilities.dp(22), AndroidUtilities.dp(30), true, null);
         setWillNotDraw(false);
 
         muteButton = new RLottieImageView(context);
@@ -439,8 +439,8 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
         super.onAttachedToWindow();
         if (!stub) {
             setAmplitude(0);
-            NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.groupCallUpdated);
+            NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.webRtcMicAmplitudeEvent);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupCallUpdated);
 
             boolean isMuted = VoIPService.getSharedInstance() != null && VoIPService.getSharedInstance().isMicMute();
             if (VoIPService.getSharedInstance() != null) {
@@ -459,7 +459,7 @@ public class GroupCallPipButton extends FrameLayout implements NotificationCente
             if (currentCallState == VoIPService.STATE_WAIT_INIT || currentCallState == VoIPService.STATE_WAIT_INIT_ACK || currentCallState == VoIPService.STATE_CREATING || currentCallState == VoIPService.STATE_RECONNECTING) {
                 setState(FragmentContextViewWavesDrawable.MUTE_BUTTON_STATE_CONNECTING);
             } else {
-                TLRPC.GroupCallParticipant participant = voIPService.groupCall.participants.get(voIPService.getSelfId());
+                TLGen_GroupCallParticipant participant = voIPService.groupCall.participants.get(voIPService.getSelfId());
                 if (participant != null && !participant.can_self_unmute && participant.muted && !ChatObject.canManageCalls(voIPService.getChat())) {
                     if (!voIPService.isMicMute()) {
                         voIPService.setMicMute(true, false, false);

@@ -46,7 +46,7 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedColor;
@@ -192,15 +192,15 @@ public class BottomSheetTabs extends FrameLayout {
         return null;
     }
 
-    public WebTabData tryReopenTab(TLRPC.WebPage webpage) {
+    public WebTabData tryReopenTab(TLGen_WebPage webpage) {
         if (webpage == null) return null;
         final ArrayList<WebTabData> tabs = getTabs();
         for (int i = 0; i < tabs.size(); ++i) {
             WebTabData tab = tabs.get(i);
             if (tab.articleViewer != null && !tab.articleViewer.pagesStack.isEmpty()) {
                 Object lastPage = tab.articleViewer.pagesStack.get(tab.articleViewer.pagesStack.size() - 1);
-                if (lastPage instanceof TLRPC.WebPage) {
-                    TLRPC.WebPage pageWebPage = (TLRPC.WebPage) lastPage;
+                if (lastPage instanceof TLGen_WebPage) {
+                    TLGen_WebPage pageWebPage = (TLGen_WebPage) lastPage;
                     if (pageWebPage != null && pageWebPage.id == webpage.id) {
                         openTab(tab);
                         return tab;
@@ -427,9 +427,11 @@ public class BottomSheetTabs extends FrameLayout {
         }
 
         String botName = null;
-        TLRPC.User user = MessagesController.getInstance(tab.props.currentAccount).getUser(tab.props.botId);
+        TLGen_User user = MessagesController.getInstance(tab.props.currentAccount).getUser(tab.props.botId);
         if (user != null) {
             botName = ContactsController.formatName(user.first_name, user.last_name);
+        } else if (tab.props.type == BotWebViewSheet.TYPE_FAKE_WEB_VIEW) {
+            botName = tab.props.buttonText;
         }
 
         final boolean[] clicked = new boolean[] { false };
@@ -457,7 +459,7 @@ public class BottomSheetTabs extends FrameLayout {
         });
         dialog[0].show();
         TextView textView = (TextView) dialog[0].getButton(AlertDialog.BUTTON_POSITIVE);
-        textView.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+        ThemeBind.textColor(textView, Theme.key_text_RedBold);
     }
 
     public boolean removeTab(WebTabData tab, boolean destroy) {
@@ -578,7 +580,7 @@ public class BottomSheetTabs extends FrameLayout {
         }
 
         backgroundPaint.setColor(backgroundColorAnimated.set(backgroundColor));
-        canvas.drawRect(0, 0, getWidth(), getHeight(), backgroundPaint);
+        // canvas.drawRect(0, 0, getWidth(), getHeight(), backgroundPaint);
         super.dispatchDraw(canvas);
 
         final int tabColor = tabColorAnimated.set(this.tabColor);
@@ -598,6 +600,10 @@ public class BottomSheetTabs extends FrameLayout {
                 drawable.draw(canvas, rect, dp(18), alpha, 1f);
             }
         }
+    }
+
+    public Paint getBackgroundPaint() {
+        return backgroundPaint;
     }
 
     public void setupTab(TabDrawable drawable) {
@@ -936,6 +942,8 @@ public class BottomSheetTabs extends FrameLayout {
         public BotWebViewContainer.MyWebView webView;
         public View view2;
         public Object proxy;
+        public boolean sameOrigin;
+        public String trustedOrigin;
         public int viewWidth, viewHeight;
         public int viewScroll;
         public boolean expanded;
@@ -1015,7 +1023,10 @@ public class BottomSheetTabs extends FrameLayout {
                 return title;
             }
             if (props == null) return "";
-            TLRPC.User user = MessagesController.getInstance(props.currentAccount).getUser(props.botId);
+            if (props.type == BotWebViewSheet.TYPE_FAKE_WEB_VIEW) {
+                return props.buttonText;
+            }
+            TLGen_User user = MessagesController.getInstance(props.currentAccount).getUser(props.botId);
             return UserObject.getUserName(user);
         }
 

@@ -9,7 +9,6 @@ import android.graphics.Matrix;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -19,6 +18,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -27,22 +27,24 @@ import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ChatAttachAlert;
 import org.telegram.ui.Components.ChatGreetingsView;
-import org.telegram.ui.Components.CircularProgressDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalFragment;
@@ -57,7 +59,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.userInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         MediaDataController.getInstance(currentAccount).checkStickers(MediaDataController.TYPE_IMAGE);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_IMAGE, false, true, false);
         MediaDataController.getInstance(currentAccount).loadRecents(MediaDataController.TYPE_FAVE, false, true, false);
@@ -83,8 +85,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     }
 
     private static final int done_button = 1;
-    private CrossfadeDrawable doneButtonDrawable;
-    private ActionBarMenuItem doneButton;
+    private SimpleActionBarDoneButton doneButton;
 
     @Override
     protected CharSequence getTitle() {
@@ -101,12 +102,18 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     private TLRPC.Document sticker = getMediaDataController().getGreetingsSticker();
 
     private String inputStickerPath;
-    private TLRPC.InputDocument inputSticker;
+    private TLGen_InputDocument inputSticker;
 
     private boolean keyboardVisible;
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
 
         greetingsView = new ChatGreetingsView(context, getUserConfig().getCurrentUser(), currentAccount, sticker, getResourceProvider()) {
@@ -148,8 +155,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
             }
         };
         previewContainer.setWillNotDraw(false);
-        greetingsViewBackground = Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsView, previewContainer, getThemedPaint(Theme.key_paint_chatActionBackground));
-        greetingsView.setBackground(new ColorDrawable(0));
+        greetingsViewBackground = Theme.createServiceDrawable(AndroidUtilities.dp(16), greetingsView, previewContainer, getResourceProvider());
         ImageView previewBackground = new ImageView(context) {
             // lack of ImageView.ScaleType.CROP_START
             @Override
@@ -175,7 +181,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         previewContainer.addView(previewBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
         previewContainer.addView(greetingsView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 42, 18, 42, 18));
 
-        titleEdit = new EditTextCell(context, getString(R.string.BusinessIntroTitleHint), false, false, getMessagesController().introTitleLengthLimit, resourceProvider) {
+        titleEdit = new EditTextCell(context, getString(R.string.BusinessIntroTitleHint), false, false, getMessagesController().config.introTitleLengthLimit.get(), resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
                 greetingsView.setPreview(titleEdit.getText().toString(), messageEdit.getText().toString());
@@ -191,10 +197,10 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         };
         titleEdit.autofocused = true;
         titleEdit.setShowLimitOnFocus(true);
-        titleEdit.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(titleEdit, Theme.key_windowBackgroundWhite, getResourceProvider());
         titleEdit.setDivider(true);
         titleEdit.hideKeyboardOnEnter();
-        messageEdit = new EditTextCell(context, getString(R.string.BusinessIntroMessageHint), true, false, getMessagesController().introDescriptionLengthLimit, resourceProvider) {
+        messageEdit = new EditTextCell(context, getString(R.string.BusinessIntroMessageHint), true, false, getMessagesController().config.introDescriptionLengthLimit.get(), resourceProvider) {
             @Override
             protected void onTextChanged(CharSequence newText) {
                 greetingsView.setPreview(titleEdit.getText().toString(), messageEdit.getText().toString());
@@ -209,18 +215,19 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
             }
         };
         messageEdit.setShowLimitOnFocus(true);
-        messageEdit.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(messageEdit, Theme.key_windowBackgroundWhite, getResourceProvider());
         messageEdit.setDivider(true);
         messageEdit.hideKeyboardOnEnter();
 
         greetingsView.setPreview("", "");
 
         super.createView(context);
+        contentView.setBackground(null);
         listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.adapter.setApplyBackground(false);
-        actionBar.setAdaptiveBackground(listView);
 
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -232,10 +239,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
                 }
             }
         });
-        Drawable checkmark = context.getResources().getDrawable(R.drawable.ic_ab_done).mutate();
-        checkmark.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultIcon), PorterDuff.Mode.MULTIPLY));
-        doneButtonDrawable = new CrossfadeDrawable(checkmark, new CircularProgressDrawable(Theme.getColor(Theme.key_actionBarDefaultIcon)));
-        doneButton = actionBar.createMenu().addItemWithWidth(done_button, doneButtonDrawable, AndroidUtilities.dp(56), LocaleController.getString(R.string.Done));
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
         checkDone(false, true);
 
         listView.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
@@ -322,7 +326,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         if (valueSet) return;
 
         final long selfId = getUserConfig().getClientUserId();
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(selfId);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(selfId);
         if (userFull == null) {
             getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, getClassGuid());
             return;
@@ -403,14 +407,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
     private void checkDone(boolean animated, boolean ignoreClear) {
         if (doneButton == null) return;
         final boolean hasChanges = hasChanges();
-        doneButton.setEnabled(hasChanges);
-        if (animated) {
-            doneButton.animate().alpha(hasChanges ? 1.0f : 0.0f).scaleX(hasChanges ? 1.0f : 0.0f).scaleY(hasChanges ? 1.0f : 0.0f).setDuration(180).start();
-        } else {
-            doneButton.setAlpha(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleX(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleY(hasChanges ? 1.0f : 0.0f);
-        }
+        doneButton.setActive(hasChanges, animated);
         if (listView != null && listView.adapter != null && clearVisible != !isEmpty()) {
             saveScrollPosition();
             listView.adapter.update(true);
@@ -420,7 +417,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
     private int shiftDp = -4;
     private void processDone() {
-        if (doneButtonDrawable.getProgress() > 0f) return;
+        if (doneButton.isLoading()) return;
 
 //        if (!isEmpty()) {
 //            if (TextUtils.isEmpty(titleEdit.getText())) {
@@ -435,12 +432,11 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 //            }
 //        }
 
-        doneButtonDrawable.animateToProgress(1f);
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-        TL_account.updateBusinessIntro req = new TL_account.updateBusinessIntro();
+        doneButton.setLoading(true, true);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+        TLMethod_account_updateBusinessIntro req = new TLMethod_account_updateBusinessIntro();
         if (!isEmpty()) {
-            req.flags |= 1;
-            req.intro = new TL_account.TL_inputBusinessIntro();
+            req.intro = new TLGen_InputBusinessIntro();
             req.intro.title = titleEdit.getText().toString();
             req.intro.description = messageEdit.getText().toString();
             if (!stickerRandom && (sticker != null || inputSticker != null)) {
@@ -454,7 +450,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
             if (userFull != null) {
                 userFull.flags2 |= 16;
-                userFull.business_intro = new TL_account.TL_businessIntro();
+                userFull.business_intro = new TLGen_BusinessIntro();
                 userFull.business_intro.title = req.intro.title;
                 userFull.business_intro.description = req.intro.description;
                 if (!stickerRandom && sticker != null) {
@@ -471,10 +467,10 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
 
         getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (err != null) {
-                doneButtonDrawable.animateToProgress(0f);
+                doneButton.setLoading(false, true);
                 BulletinFactory.showError(err);
-            } else if (res instanceof TLRPC.TL_boolFalse) {
-                doneButtonDrawable.animateToProgress(0f);
+            } else if (TLGen_Bool.boolFalse.is(res)) {
+                doneButton.setLoading(false, true);
                 BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
             } else {
                 if (inputSticker != null) {
@@ -560,7 +556,7 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         }
     }
 
-    private void setCustomSticker(String localPath, TLRPC.InputDocument inputDocument) {
+    private void setCustomSticker(String localPath, TLGen_InputDocument inputDocument) {
         chatAttachAlert.dismiss();
 
         inputStickerPath = localPath;
@@ -587,10 +583,9 @@ public class BusinessIntroActivity extends UniversalFragment implements Notifica
         return true;
     }
 
+    @Nullable
     @Override
-    public void onInsets(int left, int top, int right, int bottom) {
-        listView.setPadding(0, 0, 0, bottom);
-        listView.setClipToPadding(false);
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
     }
-
 }

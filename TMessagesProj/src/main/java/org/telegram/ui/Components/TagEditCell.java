@@ -37,6 +37,7 @@ import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
@@ -44,9 +45,11 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.Cells.PollEditTextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -89,10 +92,6 @@ public class TagEditCell extends LinearLayout {
             @Override
             protected boolean isStatusBarVisible() { return false; }
             @Override
-            protected Theme.ResourcesProvider getResourceProvider() {
-                return TagEditCell.this.resourcesProvider;
-            }
-            @Override
             protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                 super.onMeasure(widthMeasureSpec, heightMeasureSpec);
                 setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), dp(24) + messageCell.getMeasuredHeight());
@@ -101,7 +100,28 @@ public class TagEditCell extends LinearLayout {
         final Drawable drawable = PreviewView.getBackgroundDrawable(null, currentAccount, dialogId, Theme.isCurrentThemeDark());
         chatView.setBackgroundImage(drawable, false);
 
+        // the preview is a bubble with placeholder lines: it stays a bubble whatever the message style
         messageCell = new ChatMessageCell(context, currentAccount) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                SharedConfig.pushBubbles();
+                try { super.onMeasure(widthMeasureSpec, heightMeasureSpec); } finally { SharedConfig.popBubbles(); }
+            }
+            @Override
+            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                SharedConfig.pushBubbles();
+                try { super.onLayout(changed, left, top, right, bottom); } finally { SharedConfig.popBubbles(); }
+            }
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                SharedConfig.pushBubbles();
+                try { super.draw(canvas); } finally { SharedConfig.popBubbles(); }
+            }
+            @Override
+            public void setMessageObject(MessageObject messageObject, MessageObject.GroupedMessages groupedMessages, boolean bottomNear, boolean topNear, boolean firstInChat) {
+                SharedConfig.pushBubbles();
+                try { super.setMessageObject(messageObject, groupedMessages, bottomNear, topNear, firstInChat); } finally { SharedConfig.popBubbles(); }
+            }
             @Override
             public boolean isPressed() {
                 return false;
@@ -129,7 +149,7 @@ public class TagEditCell extends LinearLayout {
         editTextCell.setTextRight(50 + 56 + 8);
         clearImageView = new ImageView(context);
         clearImageView.setImageResource(R.drawable.menu_delete_old);
-        clearImageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider), PorterDuff.Mode.SRC_IN));
+        ThemeBind.colorFilter(clearImageView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider, PorterDuff.Mode.SRC_IN);
         editTextCell.addView(clearImageView, LayoutHelper.createFrame(24, 24, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 0, 0, 20, 0));
         ScaleStateListAnimator.apply(clearImageView);
         clearImageView.setOnClickListener(v -> {
@@ -138,7 +158,7 @@ public class TagEditCell extends LinearLayout {
         limitTextView = new AnimatedTextView(context, false, true, false);
         limitTextView.adaptWidth = false;
         limitTextView.setTypeface(AndroidUtilities.bold());
-        limitTextView.setTextColor(Theme.getColor(Theme.key_text_RedBold, resourcesProvider));
+        ThemeBind.textColor(limitTextView, Theme.key_text_RedBold, resourcesProvider);
         limitTextView.setTextSize(dp(14));
         limitTextView.setGravity(Gravity.CENTER);
         limitTextView.setAllowCancel(true);
@@ -211,7 +231,7 @@ public class TagEditCell extends LinearLayout {
         return true;
     }
 
-    public void set(TLRPC.User user, String rank, boolean admin, boolean owner, Utilities.Callback<String> onRankEdited) {
+    public void set(TLGen_User user, String rank, boolean admin, boolean owner, Utilities.Callback<String> onRankEdited) {
         final TLRPC.TL_message message = new TLRPC.TL_message();
         message.from_id = MessagesController.getInstance(currentAccount).getPeer(user.id);
         message.peer_id = MessagesController.getInstance(currentAccount).getPeer(dialogId);
@@ -228,11 +248,13 @@ public class TagEditCell extends LinearLayout {
         sb.setSpan(new LineSpan((int) Math.min(AndroidUtilities.displaySize.x * 0.44f, dp(160))), 2, 3, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         messageObject.messageText = sb;
 
-        final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+        final TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
         messageCell.isChat = chat != null;
         messageCell.isMegagroup = ChatObject.isChannel(chat) && chat.megagroup;
 
+        SharedConfig.pushBubbles();
         messageObject.generateLayout(null);
+        SharedConfig.popBubbles();
         messageCell.setMessageObject(messageObject, null, false, false, false);
 
         avatarDrawable.setInfo(user);
@@ -265,13 +287,14 @@ public class TagEditCell extends LinearLayout {
             final float h = dp(6.66f);
 
             AndroidUtilities.rectTmp.set(x, cy - h / 2f, x + width, cy + h / 2f);
+            this.paint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_chat_inTimeText), 0.30f));
             canvas.drawRoundRect(AndroidUtilities.rectTmp, h / 2f, h / 2f, this.paint);
         }
     }
 
-    public static void showSheet(Context context, int currentAccount, long dialogId, TLRPC.User user, String rank, boolean admin, boolean owner, Theme.ResourcesProvider resourcesProvider) {
+    public static void showSheet(Context context, int currentAccount, long dialogId, TLGen_User user, String rank, boolean admin, boolean owner, Theme.ResourcesProvider resourcesProvider) {
         final MessagesController m = MessagesController.getInstance(currentAccount);
-        final TLRPC.Chat chat = m.getChat(-dialogId);
+        final TLGen_Chat chat = m.getChat(-dialogId);
         final BottomSheet.Builder b = new BottomSheet.Builder(context, true, resourcesProvider);
 
         final LinearLayout layout = new LinearLayout(context);
@@ -287,8 +310,8 @@ public class TagEditCell extends LinearLayout {
         final ImageView closeView = new ImageView(context);
         closeView.setScaleType(ImageView.ScaleType.CENTER);
         closeView.setImageResource(R.drawable.ic_close_white);
-        closeView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), PorterDuff.Mode.SRC_IN));
-        closeView.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, dp(18)));
+        ThemeBind.colorFilter(closeView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider, PorterDuff.Mode.SRC_IN);
+        ThemeBind.selectorBackground(closeView, Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), Theme.RIPPLE_MASK_CIRCLE_20DP, dp(18)), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         topView.addView(closeView, LayoutHelper.createLinear(32, 32, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 10, 0));
 
         layout.addView(topView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 6));
@@ -306,7 +329,7 @@ public class TagEditCell extends LinearLayout {
                 outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(16));
             }
         });
-        cell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+        ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundWhite, resourcesProvider);
         cell.set(user, rank, admin, owner, newRank -> {
             currentRank[0] = newRank;
             button.setText(getString(TextUtils.isEmpty(newRank) && !admin && hadRank ? R.string.MemberTagButtonRemove : hadRank ? R.string.MemberTagButtonEdit : R.string.MemberTagButtonAdd), true);
@@ -322,7 +345,7 @@ public class TagEditCell extends LinearLayout {
         final BottomSheet sheet = b.create();
 
         sheet.smoothKeyboardAnimationEnabled = true;
-        sheet.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+        sheet.setBackgroundColorKey(Theme.key_windowBackgroundGray);
 
         final boolean adding = TextUtils.isEmpty(rank) && !admin && !owner;
         button.setOnClickListener(v -> {
@@ -332,7 +355,7 @@ public class TagEditCell extends LinearLayout {
 
             AndroidUtilities.hideKeyboard(cell.editTextCell);
 
-            final TLRPC.TL_messages_editChatParticipantRank req = new TLRPC.TL_messages_editChatParticipantRank();
+            final TLMethod_messages_editChatParticipantRank req = new TLMethod_messages_editChatParticipantRank();
             req.peer = m.getInputPeer(dialogId);
             req.participant = MessagesController.getInputPeer(user);
             req.rank = currentRank[0];
@@ -367,9 +390,9 @@ public class TagEditCell extends LinearLayout {
         });
     }
 
-    public static void showInfoSheet(Context context, int currentAccount, long dialogId, TLRPC.User user, String rank, boolean admin, boolean owner, boolean admin_can_edit, Theme.ResourcesProvider resourcesProvider) {
+    public static void showInfoSheet(Context context, int currentAccount, long dialogId, TLGen_User user, String rank, boolean admin, boolean owner, boolean admin_can_edit, Theme.ResourcesProvider resourcesProvider) {
         final MessagesController m = MessagesController.getInstance(currentAccount);
-        final TLRPC.Chat chat = m.getChat(-dialogId);
+        final TLGen_Chat chat = m.getChat(-dialogId);
         if (chat == null) return;
         final BottomSheet.Builder b = new BottomSheet.Builder(context, true, resourcesProvider);
 
@@ -412,7 +435,7 @@ public class TagEditCell extends LinearLayout {
                 }
             }, 0, tag.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         } else {
-            tag.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_chat_inTimeText)), 0, tag.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            tag.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_inTimeText), 0, tag.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         subtitleView.setText(AndroidUtilities.replaceCharSequence("un1", AndroidUtilities.replaceTags(formatString(owner ? R.string.TagInfoOwnerText : admin ? R.string.TagInfoAdminText : R.string.TagInfoMemberText, UserObject.getFirstName(user), chat.title)), tag));
         layout.addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 32, 10, 32, 25));
@@ -423,6 +446,26 @@ public class TagEditCell extends LinearLayout {
 
         for (int i = 0; i < 2; ++i) {
             final ChatMessageCell messageCell = new ChatMessageCell(context, currentAccount) {
+                @Override
+                protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                    SharedConfig.pushBubbles();
+                    try { super.onMeasure(widthMeasureSpec, heightMeasureSpec); } finally { SharedConfig.popBubbles(); }
+                }
+                @Override
+                protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                    SharedConfig.pushBubbles();
+                    try { super.onLayout(changed, left, top, right, bottom); } finally { SharedConfig.popBubbles(); }
+                }
+                @Override
+                public void draw(@NonNull Canvas canvas) {
+                    SharedConfig.pushBubbles();
+                    try { super.draw(canvas); } finally { SharedConfig.popBubbles(); }
+                }
+                @Override
+                public void setMessageObject(MessageObject messageObject, MessageObject.GroupedMessages groupedMessages, boolean bottomNear, boolean topNear, boolean firstInChat) {
+                    SharedConfig.pushBubbles();
+                    try { super.setMessageObject(messageObject, groupedMessages, bottomNear, topNear, firstInChat); } finally { SharedConfig.popBubbles(); }
+                }
                 @Override
                 public void updateTranslation() {/* NO-OP */}
                 @Override
@@ -454,8 +497,6 @@ public class TagEditCell extends LinearLayout {
                 protected boolean isActionBarVisible() { return false; }
                 @Override
                 protected boolean isStatusBarVisible() { return false; }
-                @Override
-                protected Theme.ResourcesProvider getResourceProvider() { return resourcesProvider; }
                 @Override
                 protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
                     super.onMeasure(widthMeasureSpec, heightMeasureSpec);
@@ -509,7 +550,9 @@ public class TagEditCell extends LinearLayout {
             messageCell.isChat = chat != null;
             messageCell.isMegagroup = ChatObject.isChannel(chat) && chat.megagroup;
 
+            SharedConfig.pushBubbles();
             messageObject.generateLayout(null);
+            SharedConfig.popBubbles();
             messageCell.setMessageObject(messageObject, null, false, false, false);
             messageCell.setTranslationX(-dp(140));
         }
@@ -556,7 +599,7 @@ public class TagEditCell extends LinearLayout {
         }
 
         sheet.smoothKeyboardAnimationEnabled = true;
-        sheet.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+        sheet.setBackgroundColorKey(Theme.key_windowBackgroundWhite);
         sheet.setOnDismissListener(() -> {
             if (!updatedPref[0]) {
                 final SharedPreferences p = MessagesController.getGlobalMainSettings();

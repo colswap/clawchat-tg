@@ -53,9 +53,11 @@ import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.CheckBox2;
 import org.telegram.ui.Components.CombinedDrawable;
@@ -73,6 +75,7 @@ import java.net.URLDecoder;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 
 public class AddressBarList extends FrameLayout {
 
@@ -713,6 +716,11 @@ public class AddressBarList extends FrameLayout {
             dividerPaint.setColor(Theme.multAlpha(textColor, .1f));
             iconView.invalidate();
         }
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_windowBackgroundWhite);
+            colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        }
 
         private int textColor;
         public void setColors(int backgroundColor, int textColor) {
@@ -725,7 +733,7 @@ public class AddressBarList extends FrameLayout {
 
         public void set(MessageObject messageObject, boolean withArrow, String query, boolean checked, boolean divider) {
             updateColors();
-            TLRPC.WebPage webPage = MessageObject.getMedia(messageObject) != null ? MessageObject.getMedia(messageObject).webpage : null;
+            TLGen_WebPage webPage = MessageObject.getMedia(messageObject) != null ? MessageObject.getMedia(messageObject).webpage : null;
             final String url = webPage != null ? webPage.url : getLink(messageObject);
             final String domain = AndroidUtilities.getHostAuthority(url, true);
             final WebMetadataCache.WebMetadata meta = WebMetadataCache.getInstance().get(domain);
@@ -1090,8 +1098,8 @@ public class AddressBarList extends FrameLayout {
         public void attach() {
             if (attached) return;
             attached = true;
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.mediaDidLoad);
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.bookmarkAdded);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.mediaDidLoad);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.bookmarkAdded);
             if (TextUtils.isEmpty(query)) {
                 load();
             }

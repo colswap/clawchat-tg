@@ -1,6 +1,7 @@
 package org.telegram.ui.iv;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
+import static org.telegram.messenger.LocaleController.getString;
 
 import android.content.Context;
 import android.graphics.Canvas;
@@ -11,13 +12,17 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FileLog;
+import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.tgnet.tl.TL_iv;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.LayoutHelper;
@@ -28,6 +33,7 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
 import java.util.Set;
+import java.util.HashSet;
 
 public class RichTableCell extends RichBlockCell implements Theme.Colorable, TextSelectionHelper.ArticleSelectableView {
 
@@ -52,7 +58,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     private Delegate delegate;
     private TableModel model;
     private boolean hijackingSelection;
-    private final java.util.LinkedHashSet<TL_iv.pageTableCell> selectedCells = new java.util.LinkedHashSet<>();
+    private final java.util.LinkedHashSet<TLGen_PageTableCell> selectedCells = new java.util.LinkedHashSet<>();
     private CellSelectionListener cellSelectionListener;
 
     public interface CellSelectionListener {
@@ -62,6 +68,8 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     public RichTableCell(Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.resourcesProvider = resourcesProvider;
+        setClipChildren(false);
+        setClipToPadding(false);
 
         titleEditText = new RichEditText(context, resourcesProvider);
         titleEditText.setAllowNewlines(false);
@@ -71,9 +79,12 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         );
         titleEditText.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-        titleEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Math.max(8, SharedConfig.fontSize));
-        titleEditText.setPadding(dp(2), dp(4), dp(2), dp(2));
-        titleEditText.setHint("Add title…");
+        titleEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, Math.max(8, SharedConfig.fontSize - 2));
+        titleEditText.setIncludeFontPadding(false);
+        titleEditText.setMinHeight(0);
+        titleEditText.setBackground(null);
+        titleEditText.setPadding(dp(2), dp(4), dp(2), 0);
+        titleEditText.setHint(getString(R.string.ArticleTableTitleHint));
         titleEditText.setCenterEmptyHint(true);
         titleEditText.setListener(new RichEditText.Listener() {
             @Override
@@ -83,6 +94,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
             @Override
             public void onTextChanged(RichEditText et, Editable text) {
+                rememberTitleAutoBoldState();
                 persistTitle();
                 if (delegate != null && currentRow != null) delegate.onTextChanged(currentRow);
             }
@@ -123,6 +135,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             }
         });
         titleEditText.setDelegate(() -> {
+            rememberTitleAutoBoldState();
             persistTitle();
             if (delegate != null && currentRow != null) delegate.onSpansChanged(currentRow);
         });
@@ -141,8 +154,9 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
                 invalidate();
             }
         };
+        scrollView.setClipChildren(false);
         scrollView.setClipToPadding(false);
-        scrollView.setPadding(dp(16) - dp(RichTableCellGrid.HANDLE_PAD_DP - RichTableCellGrid.GRID_PADDING_DP), 0, dp(16), 0);
+        scrollView.setPadding(dp(14), 0, dp(14), 0);
         addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 0, 6, 0, 0));
 
         grid = new RichTableCellGrid(context, resourcesProvider);
@@ -155,25 +169,29 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     }
 
     private final class ScrollContent extends ViewGroup {
+        private final int startHandleOffset = dp(RichTableCellGrid.HANDLE_PAD_DP - RichTableCellGrid.GRID_PADDING_DP);
+
         ScrollContent(Context ctx) {
             super(ctx);
+            setClipChildren(false);
+            setClipToPadding(false);
         }
 
         @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             int parentW = MeasureSpec.getSize(widthMeasureSpec);
-            int availableForGrid = Math.max(0, parentW);
+            int availableForGrid = Math.max(0, parentW + startHandleOffset);
             grid.measure(MeasureSpec.makeMeasureSpec(availableForGrid, MeasureSpec.AT_MOST), heightMeasureSpec);
             int gridW = grid.getMeasuredWidth();
             int gridH = grid.getMeasuredHeight();
-            setMeasuredDimension(gridW, gridH);
+            setMeasuredDimension(Math.max(0, gridW - startHandleOffset), gridH);
         }
 
         @Override
         protected void onLayout(boolean changed, int l, int t, int r, int b) {
             int gridW = grid.getMeasuredWidth();
             int gridH = grid.getMeasuredHeight();
-            grid.layout(0, 0, gridW, gridH);
+            grid.layout(-startHandleOffset, 0, gridW - startHandleOffset, gridH);
         }
     }
 
@@ -181,6 +199,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     protected void onBlockInsetChanged(int px) { requestLayout(); }
 
     public void bind(BlockRow row, Delegate delegate) {
+        final boolean rowChanged = currentRow != row;
         this.currentRow = row;
         this.delegate = delegate;
         blockRtl = RichBlockChrome.rtl();
@@ -190,21 +209,37 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         grid.setModel(model);
         grid.setSelectionProvider(selectedCells::contains);
         wireCellListeners();
-        bindTitle();
+        bindTitle(rowChanged);
         updateColors();
         scrollContent.requestLayout();
     }
 
-    private void bindTitle() {
+    private void bindTitle(boolean rowChanged) {
         if (currentRow == null || !(currentRow.block instanceof TL_iv.pageBlockTable)) return;
         final TL_iv.pageBlockTable tb = (TL_iv.pageBlockTable) currentRow.block;
         if (tb.title == null) tb.title = new TL_iv.textEmpty();
         final String plain = RichTextStyle.plainOf(tb.title);
-        if (!String.valueOf(titleEditText.getText()).equals(plain)) {
-            final CharSequence styled = Emoji.replaceEmoji(RichTextStyle.toSpannable(tb.title), titleEditText.getPaint().getFontMetricsInt(), false);
+        final CharSequence rawStyled = RichTextStyle.toSpannable(tb.title);
+        initializeTitleAutoBold(rawStyled);
+        titleEditText.setAutoBold(currentRow.titleAutoBold);
+        if (rowChanged || !String.valueOf(titleEditText.getText()).equals(plain)) {
+            final CharSequence styled = Emoji.replaceEmoji(rawStyled, titleEditText.getPaint().getFontMetricsInt(), false);
             titleEditText.setTextSilently(styled);
             titleEditText.invalidateEffects();
         }
+    }
+
+    private void initializeTitleAutoBold(CharSequence styled) {
+        if (currentRow.titleAutoBoldInitialized) return;
+        currentRow.titleAutoBoldInitialized = true;
+        currentRow.titleAutoBold = styled.length() == 0
+            || (RichTextStyle.stylesFullyCovering(styled, 0, styled.length()) & RichTextStyle.BOLD) != 0;
+    }
+
+    private void rememberTitleAutoBoldState() {
+        if (currentRow == null) return;
+        currentRow.titleAutoBoldInitialized = true;
+        currentRow.titleAutoBold = titleEditText.isAutoBold();
     }
 
     private void persistTitle() {
@@ -222,13 +257,13 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         return (model != null ? model.anchors().size() : 0) + 1;
     }
 
-    public TL_iv.pageTableCell anchorForChildPos(int childPos) {
+    public TLGen_PageTableCell anchorForChildPos(int childPos) {
         if (model == null || childPos <= 0) return null;
         final int idx = childPos - 1;
         return idx < model.anchors().size() ? model.anchors().get(idx) : null;
     }
 
-    public int childPosForAnchor(TL_iv.pageTableCell cell) {
+    public int childPosForAnchor(TLGen_PageTableCell cell) {
         if (model == null) return -1;
         final int idx = model.flatIndexOfAnchor(cell);
         return idx < 0 ? -1 : idx + 1;
@@ -236,7 +271,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
     public RichEditText editTextForChildPos(int childPos) {
         if (childPos == 0) return titleEditText;
-        final TL_iv.pageTableCell cell = anchorForChildPos(childPos);
+        final TLGen_PageTableCell cell = anchorForChildPos(childPos);
         if (cell == null) return null;
         final RichTableCellHost host = grid.hostForAnchor(cell);
         return host != null ? host.editText : null;
@@ -279,7 +314,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         refreshAfterModelChange();
     }
 
-    public Set<TL_iv.pageTableCell> getSelectedCells() {
+    public Set<TLGen_PageTableCell> getSelectedCells() {
         return selectedCells;
     }
 
@@ -294,14 +329,14 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         notifyCellSelectionChanged();
     }
 
-    public void toggleCellSelection(TL_iv.pageTableCell cell) {
+    public void toggleCellSelection(TLGen_PageTableCell cell) {
         if (cell == null) return;
         if (!selectedCells.remove(cell)) selectedCells.add(cell);
         grid.invalidate();
         notifyCellSelectionChanged();
     }
 
-    public void addCellToSelection(TL_iv.pageTableCell cell) {
+    public void addCellToSelection(TLGen_PageTableCell cell) {
         if (cell == null) return;
         if (selectedCells.add(cell)) {
             grid.invalidate();
@@ -309,15 +344,77 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         }
     }
 
+    /** Replaces the current selection with the rectangular range between two cells. */
+    public void selectCellRectangle(TLGen_PageTableCell start, TLGen_PageTableCell end) {
+        if (model == null || start == null || end == null) return;
+        final int startRow = model.anchorRowOf(start);
+        final int startCol = model.anchorColOf(start);
+        final int endRow = model.anchorRowOf(end);
+        final int endCol = model.anchorColOf(end);
+        if (startRow < 0 || startCol < 0 || endRow < 0 || endCol < 0) return;
+
+        int minRow = Math.min(startRow, endRow);
+        int minCol = Math.min(startCol, endCol);
+        int maxRow = Math.min(model.rowCount - 1, Math.max(
+            startRow + TableModel.spanRow(start) - 1,
+            endRow + TableModel.spanRow(end) - 1));
+        int maxCol = Math.min(model.colCount - 1, Math.max(
+            startCol + TableModel.spanCol(start) - 1,
+            endCol + TableModel.spanCol(end) - 1));
+
+        // A merged cell is indivisible. If the initial range touches one, include its complete
+        // span and keep expanding until the selected logical rectangle is closed over all spans.
+        boolean expanded;
+        do {
+            expanded = false;
+            for (int r = minRow; r <= maxRow; r++) {
+                for (int c = minCol; c <= maxCol; c++) {
+                    final TLGen_PageTableCell cell = model.grid[r][c];
+                    final int cellRow = model.anchorR[r][c];
+                    final int cellCol = model.anchorC[r][c];
+                    final int cellMaxRow = Math.min(model.rowCount - 1,
+                        cellRow + TableModel.spanRow(cell) - 1);
+                    final int cellMaxCol = Math.min(model.colCount - 1,
+                        cellCol + TableModel.spanCol(cell) - 1);
+                    if (cellRow < minRow) { minRow = cellRow; expanded = true; }
+                    if (cellCol < minCol) { minCol = cellCol; expanded = true; }
+                    if (cellMaxRow > maxRow) { maxRow = cellMaxRow; expanded = true; }
+                    if (cellMaxCol > maxCol) { maxCol = cellMaxCol; expanded = true; }
+                }
+            }
+        } while (expanded);
+
+        final java.util.LinkedHashSet<TLGen_PageTableCell> range = new java.util.LinkedHashSet<>();
+        for (int r = minRow; r <= maxRow; r++) {
+            for (int c = minCol; c <= maxCol; c++) {
+                range.add(model.grid[r][c]);
+            }
+        }
+        if (selectedCells.equals(range)) return;
+        selectedCells.clear();
+        selectedCells.addAll(range);
+        grid.invalidate();
+        notifyCellSelectionChanged();
+    }
+
     public void setCellSelectionListener(CellSelectionListener l) {
         this.cellSelectionListener = l;
     }
 
     private void notifyCellSelectionChanged() {
+        updateHandleOverlayLayer();
         if (cellSelectionListener != null) cellSelectionListener.onCellSelectionChanged(this);
     }
 
-    public TL_iv.pageTableCell findCellAt(int localX, int localY) {
+    private void updateHandleOverlayLayer() {
+        setTranslationZ((!selectedCells.isEmpty() || grid.hasFocus()) ? dp(1) : 0);
+        invalidate();
+        scrollView.invalidate();
+        final ViewParent parent = getParent();
+        if (parent instanceof View) ((View) parent).invalidate();
+    }
+
+    public TLGen_PageTableCell findCellAt(int localX, int localY) {
         if (model == null) return null;
         int gx = localX - scrollView.getLeft() - scrollContent.getLeft() - grid.getLeft() + scrollView.getScrollX();
         int gy = localY - scrollView.getTop() - scrollContent.getTop() - grid.getTop();
@@ -351,23 +448,55 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         return grid.colHandleAtGrid(gridX(localX), gridY(localY));
     }
 
-    public void selectWholeRow(int r) {
-        if (model == null || r < 0 || r >= model.rowCount) return;
+    public int rowHandleEnd(int start) {
+        return grid.rowHandleEnd(start);
+    }
+
+    public int colHandleEnd(int start) {
+        return grid.colHandleEnd(start);
+    }
+
+    public boolean selectionContainsWholeRows(int first, int last) {
+        if (model == null || first < 0 || last < first || last >= model.rowCount || selectedCells.isEmpty()) return false;
+        for (int r = first; r <= last; r++) {
+            for (int c = 0; c < model.colCount; c++) {
+                if (!selectedCells.contains(model.grid[r][c])) return false;
+            }
+        }
+        return true;
+    }
+
+    public boolean selectionContainsWholeColumns(int first, int last) {
+        if (model == null || first < 0 || last < first || last >= model.colCount || selectedCells.isEmpty()) return false;
+        for (int c = first; c <= last; c++) {
+            for (int r = 0; r < model.rowCount; r++) {
+                if (!selectedCells.contains(model.grid[r][c])) return false;
+            }
+        }
+        return true;
+    }
+
+    public void selectWholeRows(int first, int last) {
+        if (model == null || first < 0 || last < first || last >= model.rowCount) return;
         selectedCells.clear();
-        for (int c = 0; c < model.colCount; c++) {
-            TL_iv.pageTableCell cell = model.grid[r][c];
-            if (cell != null) selectedCells.add(cell);
+        for (int r = first; r <= last; r++) {
+            for (int c = 0; c < model.colCount; c++) {
+                TLGen_PageTableCell cell = model.grid[r][c];
+                if (cell != null) selectedCells.add(cell);
+            }
         }
         grid.invalidate();
         notifyCellSelectionChanged();
     }
 
-    public void selectWholeColumn(int c) {
-        if (model == null || c < 0 || c >= model.colCount) return;
+    public void selectWholeColumns(int first, int last) {
+        if (model == null || first < 0 || last < first || last >= model.colCount) return;
         selectedCells.clear();
-        for (int r = 0; r < model.rowCount; r++) {
-            TL_iv.pageTableCell cell = model.grid[r][c];
-            if (cell != null) selectedCells.add(cell);
+        for (int c = first; c <= last; c++) {
+            for (int r = 0; r < model.rowCount; r++) {
+                TLGen_PageTableCell cell = model.grid[r][c];
+                if (cell != null) selectedCells.add(cell);
+            }
         }
         grid.invalidate();
         notifyCellSelectionChanged();
@@ -391,7 +520,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         // Field-mode cell: apply the quote's vertical edge padding here (the base onBlockInsetChanged override
         // doesn't, since we lay out manually), so a table inside a quote sits inside its background.
         final int qEdge = RichBlockChrome.quoteTopPad(currentRow) + RichBlockChrome.quoteBottomPad(currentRow);
-        setMeasuredDimension(width, qEdge + titleH + dp(2) + scrollView.getMeasuredHeight());
+        setMeasuredDimension(width, qEdge + titleH + dp(9) + scrollView.getMeasuredHeight());
     }
 
     @Override
@@ -404,7 +533,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         final int titleH = titleEditText.getMeasuredHeight();
         final int qTop = RichBlockChrome.quoteTopPad(currentRow); // push content down to sit inside the quote bg
         titleEditText.layout(insLeft + dp(16), qTop, Math.max(insLeft + dp(16), width - insRight - dp(16)), qTop + titleH);
-        final int scrollTop = qTop + titleH + dp(2);
+        final int scrollTop = qTop + titleH + dp(9);
         scrollView.layout(insLeft, scrollTop, width - insRight, scrollTop + scrollView.getMeasuredHeight());
     }
 
@@ -424,11 +553,12 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         (oldFocus, newFocus) -> invalidateGridForFocus();
 
     private void invalidateGridForFocus() {
+        updateHandleOverlayLayer();
         if (grid != null) grid.invalidate();
     }
 
     public boolean isPressOnText(int localX, int localY) {
-        TL_iv.pageTableCell cell = findCellAt(localX, localY);
+        TLGen_PageTableCell cell = findCellAt(localX, localY);
         if (cell == null) return false;
         RichTableCellHost host = grid.hostForAnchor(cell);
         if (host == null) return false;
@@ -449,17 +579,29 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     }
 
     public void applyHeaderToggle(boolean header) {
-        for (TL_iv.pageTableCell c : selectedCells) {
-            TableModel.setHeader(c, header);
+        for (TLGen_PageTableCell c : selectedCells) {
             RichTableCellHost host = grid.hostForAnchor(c);
-            if (host != null) host.refreshFromCell();
+            if (host != null) {
+                host.applyHeaderWithDefaultBold(header);
+            } else {
+                final android.text.SpannableStringBuilder styled = new android.text.SpannableStringBuilder(TableModel.readStyledText(c));
+                final boolean fullyBold = styled.length() > 0
+                    && (RichTextStyle.stylesFullyCovering(styled, 0, styled.length()) & RichTextStyle.BOLD) != 0;
+                TableModel.setHeader(c, header);
+                if (header && styled.length() > 0) {
+                    RichTextStyle.setStyle(styled, 0, styled.length(), RichTextStyle.BOLD, true);
+                } else if (!header && fullyBold) {
+                    RichTextStyle.setStyle(styled, 0, styled.length(), RichTextStyle.BOLD, false);
+                }
+                TableModel.applyStyledText(c, styled);
+            }
         }
         grid.invalidate();
         if (delegate != null && currentRow != null) delegate.onTextChanged(currentRow);
     }
 
     public void applyHorizontalAlign(int align) {
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             TableModel.setAlign(c, align);
             RichTableCellHost host = grid.hostForAnchor(c);
             if (host != null) host.refreshFromCell();
@@ -469,7 +611,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     }
 
     public void applyVerticalAlign(int valign) {
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             TableModel.setVAlign(c, valign);
             RichTableCellHost host = grid.hostForAnchor(c);
             if (host != null) host.refreshFromCell();
@@ -478,9 +620,25 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         if (delegate != null && currentRow != null) delegate.onTextChanged(currentRow);
     }
 
+    public void applyBordered(boolean bordered) {
+        if (model == null || model.block.bordered == bordered) return;
+        model.block.bordered = bordered;
+        grid.invalidate();
+        if (delegate != null && currentRow != null) delegate.onTextChanged(currentRow);
+    }
+
+    public void applyCompact(boolean compact) {
+        if (model == null || model.block.compact == compact) return;
+        model.block.compact = compact;
+        grid.refreshCompact();
+        scrollContent.requestLayout();
+        requestLayout();
+        if (delegate != null && currentRow != null) delegate.onTextChanged(currentRow);
+    }
+
     public int commonHorizontalAlign() {
         int common = -1;
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             int a = TableModel.alignOf(c);
             if (common == -1) common = a;
             else if (common != a) return -1;
@@ -490,7 +648,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
     public int commonVerticalAlign() {
         int common = -1;
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             int a = TableModel.valignOf(c);
             if (common == -1) common = a;
             else if (common != a) return -1;
@@ -499,7 +657,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
     }
 
     public void applyDeleteToSelectedCells() {
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             TableModel.applyPlainText(c, "");
             RichTableCellHost host = grid.hostForAnchor(c);
             if (host != null) host.editText.setTextSilently("");
@@ -515,9 +673,9 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
     public boolean applyMergeFromSelection() {
         if (model == null || selectedCells.size() < 2) return false;
-        java.util.HashSet<TL_iv.pageTableCell> snapshot = new java.util.HashSet<>(selectedCells);
+        java.util.HashSet<TLGen_PageTableCell> snapshot = new java.util.HashSet<>(selectedCells);
         int minR = Integer.MAX_VALUE, minC = Integer.MAX_VALUE;
-        for (TL_iv.pageTableCell c : snapshot) {
+        for (TLGen_PageTableCell c : snapshot) {
             minR = Math.min(minR, model.anchorRowOf(c));
             minC = Math.min(minC, model.anchorColOf(c));
         }
@@ -534,10 +692,10 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         return ok;
     }
 
-    private TL_iv.pageTableCell snapshotTopLeft(java.util.Set<TL_iv.pageTableCell> sel) {
-        TL_iv.pageTableCell best = null;
+    private TLGen_PageTableCell snapshotTopLeft(java.util.Set<TLGen_PageTableCell> sel) {
+        TLGen_PageTableCell best = null;
         int bestR = Integer.MAX_VALUE, bestC = Integer.MAX_VALUE;
-        for (TL_iv.pageTableCell c : sel) {
+        for (TLGen_PageTableCell c : sel) {
             int r = model.anchorRowOf(c), col = model.anchorColOf(c);
             if (r < bestR || (r == bestR && col < bestC)) {
                 bestR = r; bestC = col; best = c;
@@ -548,7 +706,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
     public boolean applyUnmergeFromSelection() {
         if (model == null || selectedCells.size() != 1) return false;
-        TL_iv.pageTableCell anchor = selectedCells.iterator().next();
+        TLGen_PageTableCell anchor = selectedCells.iterator().next();
         if (TableModel.spanCol(anchor) <= 1 && TableModel.spanRow(anchor) <= 1) return false;
         final int ar = model.anchorRowOf(anchor), ac = model.anchorColOf(anchor);
         selectedCells.clear();
@@ -568,7 +726,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         if (model == null || selectedCells.isEmpty()) return false;
         java.util.HashSet<Integer> rows = new java.util.HashSet<>();
         int firstRow = Integer.MAX_VALUE;
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             int r = model.anchorRowOf(c);
             rows.add(r);
             firstRow = Math.min(firstRow, r);
@@ -584,7 +742,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         if (model == null || selectedCells.isEmpty()) return false;
         java.util.HashSet<Integer> cols = new java.util.HashSet<>();
         int firstCol = Integer.MAX_VALUE;
-        for (TL_iv.pageTableCell c : selectedCells) {
+        for (TLGen_PageTableCell c : selectedCells) {
             int col = model.anchorColOf(c);
             cols.add(col);
             firstCol = Math.min(firstCol, col);
@@ -601,12 +759,12 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         int idx;
         if (above) {
             idx = Integer.MAX_VALUE;
-            for (TL_iv.pageTableCell c : selectedCells) {
+            for (TLGen_PageTableCell c : selectedCells) {
                 idx = Math.min(idx, model.anchorRowOf(c));
             }
         } else {
             idx = 0;
-            for (TL_iv.pageTableCell c : selectedCells) {
+            for (TLGen_PageTableCell c : selectedCells) {
                 idx = Math.max(idx, model.anchorRowOf(c) + TableModel.spanRow(c));
             }
         }
@@ -623,12 +781,12 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         int idx;
         if (left) {
             idx = Integer.MAX_VALUE;
-            for (TL_iv.pageTableCell c : selectedCells) {
+            for (TLGen_PageTableCell c : selectedCells) {
                 idx = Math.min(idx, model.anchorColOf(c));
             }
         } else {
             idx = 0;
-            for (TL_iv.pageTableCell c : selectedCells) {
+            for (TLGen_PageTableCell c : selectedCells) {
                 idx = Math.max(idx, model.anchorColOf(c) + TableModel.spanCol(c));
             }
         }
@@ -651,7 +809,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             return true;
         }
         if (model.anchors().isEmpty()) return false;
-        final TL_iv.pageTableCell anchor = model.anchors().get(model.anchors().size() - 1);
+        final TLGen_PageTableCell anchor = model.anchors().get(model.anchors().size() - 1);
         final RichTableCellHost host = grid.hostForAnchor(anchor);
         if (host == null) return false;
         host.editText.requestEditFocus();
@@ -673,7 +831,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
         if (model == null || model.rowCount == 0 || model.colCount == 0) return;
         final int rr = Math.max(0, Math.min(r, model.rowCount - 1));
         final int cc = Math.max(0, Math.min(c, model.colCount - 1));
-        final TL_iv.pageTableCell anchor = model.grid[rr][cc];
+        final TLGen_PageTableCell anchor = model.grid[rr][cc];
         if (anchor == null) return;
         post(() -> {
             RichTableCellHost host = grid.hostForAnchor(anchor);
@@ -689,7 +847,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
 
     public boolean allSelectedHeader() {
         if (selectedCells.isEmpty()) return false;
-        for (TL_iv.pageTableCell c : selectedCells) if (!c.header) return false;
+        for (TLGen_PageTableCell c : selectedCells) if (!c.header) return false;
         return true;
     }
 
@@ -737,6 +895,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
                     if (host.cell != null) {
                         TableModel.applyStyledText(host.cell, text);
                     }
+                    grid.requestLayout();
                     if (delegate != null && currentRow != null) {
                         delegate.onTextChanged(currentRow);
                     }
@@ -828,6 +987,23 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             if (child instanceof RichTableCellHost) ((RichTableCellHost) child).editText.updateColors();
         }
         grid.applyColors();
+        updateDraggingBackgroundColor();
+    }
+
+    private void updateDraggingBackgroundColor() {
+        try {
+            if (getBackground() instanceof RichEditor.DraggingDrawable) {
+                ((RichEditor.DraggingDrawable) getBackground()).setColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @Override
+    public void addColorKeys(HashSet<Integer> colors) {
+        colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        colors.add(Theme.key_windowBackgroundWhite);
     }
 
     @Override
@@ -852,7 +1028,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             });
         }
         for (int i = 0, n = model.anchors().size(); i < n; i++) {
-            TL_iv.pageTableCell cell = model.anchors().get(i);
+            TLGen_PageTableCell cell = model.anchors().get(i);
             RichTableCellHost host = grid.hostForAnchor(cell);
             if (host == null) continue;
             final Layout layout = host.editText.getLayout();
@@ -862,7 +1038,7 @@ public class RichTableCell extends RichBlockCell implements Theme.Colorable, Tex
             final int textY = scrollView.getTop() + scrollContent.getTop() + grid.getTop()
                 + host.getTop() + host.editText.getTop() + host.editText.getPaddingTop();
             final int rowIndex = model.anchorRowOf(cell) + 10;
-            final TL_iv.pageTableCell textCell = cell;
+            final TLGen_PageTableCell textCell = cell;
             out.add(new TextSelectionHelper.TextLayoutBlock() {
                 @Override public Layout getLayout() { return layout; }
                 @Override public int getX() { return textX; }

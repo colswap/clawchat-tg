@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.MediaDataController;
@@ -38,8 +39,10 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
@@ -52,7 +55,25 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.ui.Components.StatusBadgeComponent;
 import org.telegram.ui.Stories.StoriesUtilities;
 
-public class ReactedUserHolderView extends FrameLayout {
+public class ReactedUserHolderView extends FrameLayout implements Theme.Colorable {
+
+    @Override
+    public void updateColors() {
+        try {
+            if (statusBadgeComponent != null && statusBadgeComponent.getDrawable() instanceof AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable) {
+                final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable drawable = (AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable) statusBadgeComponent.getDrawable();
+                if (drawable.getColor() != null) {
+                    drawable.setColor(Theme.getColor(style == STYLE_STORY ? Theme.key_windowBackgroundWhiteBlackText : Theme.key_chats_verifiedBackground, resourcesProvider));
+                    if (titleView != null) {
+                        titleView.invalidate();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     public boolean drawDivider;
     int currentAccount;
 
@@ -132,7 +153,7 @@ public class ReactedUserHolderView extends FrameLayout {
         };
         NotificationCenter.listenEmojiLoading(titleView);
         titleView.setTextSize(16);
-        titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider));
+        ThemeBind.textColor(titleView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
         titleView.setEllipsizeByGradient(true);
         titleView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         titleView.setRightPadding(AndroidUtilities.dp(30));
@@ -148,7 +169,7 @@ public class ReactedUserHolderView extends FrameLayout {
 
         subtitleView = new SimpleTextView(context);
         subtitleView.setTextSize(13);
-        subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText, resourcesProvider));
+        ThemeBind.textColor(subtitleView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
         subtitleView.setEllipsizeByGradient(true);
         subtitleView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         subtitleView.setTranslationX(LocaleController.isRTL ? AndroidUtilities.dp(30) : 0);
@@ -170,7 +191,7 @@ public class ReactedUserHolderView extends FrameLayout {
         }
     }
 
-    public void setUserReaction(TLRPC.User user, TLRPC.Chat chat, TLRPC.Reaction reaction, boolean like, long date, TL_stories.StoryItem storyItem, boolean isForward, boolean dateIsSeen, boolean animated) {
+    public void setUserReaction(TLGen_User user, TLGen_Chat chat, TLRPC.Reaction reaction, boolean like, long date, TL_stories.StoryItem storyItem, boolean isForward, boolean dateIsSeen, boolean animated) {
         TLObject u = user;
         if (u == null) {
             u = chat;
@@ -220,7 +241,7 @@ public class ReactedUserHolderView extends FrameLayout {
                 if (reactView != null) {
                     reactView.setAnimatedEmojiDrawable(null);
                 }
-                TLRPC.TL_availableReaction r = MediaDataController.getInstance(currentAccount).getReactionsMap().get(visibleReaction.emojicon);
+                TLGen_AvailableReaction r = MediaDataController.getInstance(currentAccount).getReactionsMap().get(visibleReaction.emojicon);
                 if (reactView != null) {
                     if (r != null) {
                         SvgHelper.SvgDrawable svgThumb = DocumentObject.getSvgThumb(r.static_icon.thumbs, Theme.key_windowBackgroundGray, 1.0f);
@@ -331,12 +352,12 @@ public class ReactedUserHolderView extends FrameLayout {
         subtitleView.setTranslationX(hasReactImage && LocaleController.isRTL ? AndroidUtilities.dp(30) : 0);
     }
 
-    public void setUserReaction(TLRPC.MessagePeerReaction reaction) {
+    public void setUserReaction(TLGen_MessagePeerReaction reaction) {
         if (reaction == null) {
             return;
         }
-        TLRPC.User user = null;
-        TLRPC.Chat chat = null;
+        TLGen_User user = null;
+        TLGen_Chat chat = null;
         long dialogId = MessageObject.getPeerId(reaction.peer_id);
         if (dialogId > 0) {
             user = MessagesController.getInstance(currentAccount).getUser(dialogId);
@@ -371,7 +392,7 @@ public class ReactedUserHolderView extends FrameLayout {
         params.onDetachFromWindow();
     }
 
-    public void setObject(TLRPC.User user, long date, boolean b) {
+    public void setObject(TLGen_User user, long date, boolean b) {
 
     }
 

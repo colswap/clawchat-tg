@@ -16,7 +16,9 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 
 import java.util.ArrayList;
 
@@ -31,7 +33,7 @@ public class AvatarConstructorPreviewCell extends FrameLayout {
     GradientTools nextBackgroundDrawable;
     TextView textView;
 
-    TLRPC.TL_emojiList emojiList;
+    TLGen_EmojiList_emojiList emojiList;
 
     public final boolean forUser;
     private final int currentAccount = UserConfig.selectedAccount;
@@ -80,8 +82,8 @@ public class AvatarConstructorPreviewCell extends FrameLayout {
     };
 
     @NonNull
-    public static TLRPC.TL_emojiList getOrCreateEmojiList(int currentAccount, boolean forUser) {
-        TLRPC.TL_emojiList emojiList;
+    public static TLGen_EmojiList_emojiList getOrCreateEmojiList(int currentAccount, boolean forUser) {
+        TLGen_EmojiList_emojiList emojiList;
         if (forUser) {
             emojiList = MediaDataController.getInstance(currentAccount).profileAvatarConstructorDefault;
         } else {
@@ -90,15 +92,15 @@ public class AvatarConstructorPreviewCell extends FrameLayout {
 
         if (emojiList == null || emojiList.document_id.isEmpty()) {
             ArrayList<TLRPC.TL_messages_stickerSet> installedEmojipacks = MediaDataController.getInstance(currentAccount).getStickerSets(MediaDataController.TYPE_EMOJIPACKS);
-            emojiList = new TLRPC.TL_emojiList();
+            emojiList = new TLGen_EmojiList_emojiList();
             if (installedEmojipacks.isEmpty()) {
-                ArrayList<TLRPC.StickerSetCovered> featured = MediaDataController.getInstance(currentAccount).getFeaturedEmojiSets();
+                ArrayList<TLGen_StickerSetCovered> featured = MediaDataController.getInstance(currentAccount).getFeaturedEmojiSets();
                 for (int i = 0; i < featured.size(); i++) {
-                    TLRPC.StickerSetCovered set = featured.get(i);
+                    TLGen_StickerSetCovered set = featured.get(i);
                     if (set.cover != null) {
                         emojiList.document_id.add(set.cover.id);
-                    } else if (set instanceof TLRPC.TL_stickerSetFullCovered) {
-                        TLRPC.TL_stickerSetFullCovered setFullCovered = ((TLRPC.TL_stickerSetFullCovered) set);
+                    } else if (set instanceof TLGen_StickerSetCovered_stickerSetFullCovered) {
+                        TLGen_StickerSetCovered_stickerSetFullCovered setFullCovered = ((TLGen_StickerSetCovered_stickerSetFullCovered) set);
                         if (!setFullCovered.documents.isEmpty()) {
                             emojiList.document_id.add(setFullCovered.documents.get(0).id);
                         }
@@ -142,7 +144,7 @@ public class AvatarConstructorPreviewCell extends FrameLayout {
 
         textView = new TextView(context);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        textView.setTextColor(Theme.getColor(Theme.key_avatar_text));
+        ThemeBind.textColor(textView, Theme.key_avatar_text);
         textView.setTypeface(AndroidUtilities.bold());
         textView.setGravity(Gravity.CENTER);
         textView.setText(LocaleController.getString(R.string.UseEmoji));

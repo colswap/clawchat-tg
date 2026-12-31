@@ -36,12 +36,13 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.DrawerLayoutContainer;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Components.ActivityWindowEmptyBackgroundDrawable;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PasscodeView;
@@ -75,7 +76,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
 
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         setTheme(R.style.Theme_TMessages);
-        getWindow().setBackgroundDrawableResource(R.drawable.transparent);
+        getWindow().setBackgroundDrawable(new ActivityWindowEmptyBackgroundDrawable());
         if (!SharedConfig.passcodeHash.isEmpty() && !SharedConfig.allowScreenCapture) {
             try {
                 getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
@@ -310,7 +311,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
             final long bot_id = intent.getLongExtra("bot_id", intent.getIntExtra("bot_id", 0));
             final String nonce = intent.getStringExtra("nonce");
             final String payload = intent.getStringExtra("payload");
-            final TL_account.getAuthorizationForm req = new TL_account.getAuthorizationForm();
+            final TLMethod_account_getAuthorizationForm req = new TLMethod_account_getAuthorizationForm();
             req.bot_id = bot_id;
             req.scope = intent.getStringExtra("scope");
             req.public_key = intent.getStringExtra("public_key");
@@ -327,9 +328,9 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
 
             progressDialog.show();
             requestId[0] = ConnectionsManager.getInstance(intentAccount).sendRequest(req, (response, error) -> {
-                final TL_account.authorizationForm authorizationForm = (TL_account.authorizationForm) response;
+                final TLGen_account_AuthorizationForm authorizationForm = (TLGen_account_AuthorizationForm) response;
                 if (authorizationForm != null) {
-                    TL_account.getPassword req2 = new TL_account.getPassword();
+                    TLMethod_account_getPassword req2 = new TLMethod_account_getPassword();
                     requestId[0] = ConnectionsManager.getInstance(intentAccount).sendRequest(req2, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                         try {
                             progressDialog.dismiss();
@@ -337,7 +338,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
                             FileLog.e(e);
                         }
                         if (response1 != null) {
-                            TL_account.Password accountPassword = (TL_account.Password) response1;
+                            TLGen_account_Password accountPassword = (TLGen_account_Password) response1;
                             MessagesController.getInstance(intentAccount).putUsers(authorizationForm.users, false);
                             PassportActivity fragment = new PassportActivity(PassportActivity.TYPE_PASSWORD, req.bot_id, req.scope, req.public_key, payload, nonce, null, authorizationForm, accountPassword);
                             fragment.setNeedActivityResult(true);
@@ -452,7 +453,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     }
 
     public void needLayout() {
-        if (AndroidUtilities.isTablet()) {
+        if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             RelativeLayout.LayoutParams relativeLayoutParams = (RelativeLayout.LayoutParams) layersActionBarLayout.getView().getLayoutParams();
             relativeLayoutParams.leftMargin = (AndroidUtilities.displaySize.x - relativeLayoutParams.width) / 2;
             int y = AndroidUtilities.statusBarHeight;
@@ -508,7 +509,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     protected void onPause() {
         super.onPause();
         actionBarLayout.onPause();
-        if (AndroidUtilities.isTablet()) {
+        if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onPause();
         }
         ApplicationLoader.externalInterfacePaused = true;
@@ -528,19 +529,19 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     protected void onResume() {
         super.onResume();
         actionBarLayout.onResume();
-        if (AndroidUtilities.isTablet()) {
+        if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onResume();
         }
         ApplicationLoader.externalInterfacePaused = false;
         onPasscodeResume();
         if (passcodeView.getVisibility() != View.VISIBLE) {
             actionBarLayout.onResume();
-            if (AndroidUtilities.isTablet()) {
+            if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
                 layersActionBarLayout.onResume();
             }
         } else {
             actionBarLayout.dismissDialogs();
-            if (AndroidUtilities.isTablet()) {
+            if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
                 layersActionBarLayout.dismissDialogs();
             }
             passcodeView.onResume();
@@ -613,7 +614,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
         }
         if (PhotoViewer.getInstance().isVisible()) {
             PhotoViewer.getInstance().closePhoto(true, false);
-        } else if (AndroidUtilities.isTablet()) {
+        } else if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             if (layersActionBarLayout.getView().getVisibility() == View.VISIBLE) {
                 layersActionBarLayout.onBackPressed();
             } else {
@@ -628,7 +629,7 @@ public class ExternalActionActivity extends Activity implements INavigationLayou
     public void onLowMemory() {
         super.onLowMemory();
         actionBarLayout.onLowMemory();
-        if (AndroidUtilities.isTablet()) {
+        if (AndroidUtilities.isTablet() && layersActionBarLayout != null) {
             layersActionBarLayout.onLowMemory();
         }
     }

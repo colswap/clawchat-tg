@@ -74,6 +74,7 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_bots;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -85,6 +86,7 @@ import org.telegram.ui.ActionBar.BottomSheetTabs;
 import org.telegram.ui.ActionBar.BottomSheetTabsOverlay;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ArticleViewer;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Bulletin;
@@ -100,6 +102,7 @@ import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PaymentFormActivity;
 import org.telegram.ui.ProfileActivity;
+import org.telegram.ui.ReportBottomSheet;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.web.BotWebViewContainer;
 
@@ -120,18 +123,20 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             TYPE_BOT_MENU_BUTTON = 2,
             TYPE_WEB_VIEW_BOT_APP = 3,
             TYPE_WEB_VIEW_BOT_MAIN = 4,
-            TYPE_WEB_VIEW_GUARD = 5;
+            TYPE_WEB_VIEW_GUARD = 5,
+            TYPE_FAKE_WEB_VIEW = 6;
 
     public final static int FLAG_FROM_INLINE_SWITCH = 1;
     public final static int FLAG_FROM_SIDE_MENU = 2;
     private int lineColor;
+    private int themedLineColor; // last theme color assigned to lineColor (follows theme switches while unchanged)
 
     public static HashSet<BotWebViewSheet> activeSheets = new HashSet<>();
 
     public void showJustAddedBulletin() {
-        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(botId);
-        TLRPC.TL_attachMenuBot currentBot = null;
-        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+        TLGen_User user = MessagesController.getInstance(currentAccount).getUser(botId);
+        TLGen_AttachMenuBot currentBot = null;
+        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
             if (bot.bot_id == botId) {
                 currentBot = bot;
                 break;
@@ -163,7 +168,9 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             TYPE_SIMPLE_WEB_VIEW_BUTTON,
             TYPE_BOT_MENU_BUTTON,
             TYPE_WEB_VIEW_BOT_APP,
-            TYPE_WEB_VIEW_BOT_MAIN
+            TYPE_WEB_VIEW_BOT_MAIN,
+            TYPE_WEB_VIEW_GUARD,
+            TYPE_FAKE_WEB_VIEW
     })
     public @interface WebViewType {}
 
@@ -228,7 +235,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     private ActionBarMenuItem optionsItem;
     private BotFullscreenButtons.OptionsIcon optionsIcon;
     private boolean hasSettings;
-    private TLRPC.BotApp currentWebApp;
+    private TLGen_BotApp currentWebApp;
 
     private boolean dismissed;
     private boolean fullscreen;
@@ -254,7 +261,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     private Runnable pollRunnable = () -> {
         if (!dismissed && queryId != 0) {
-            TLRPC.TL_messages_prolongWebView prolongWebView = new TLRPC.TL_messages_prolongWebView();
+            TLMethod_messages_prolongWebView prolongWebView = new TLMethod_messages_prolongWebView();
             prolongWebView.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
             prolongWebView.peer = MessagesController.getInstance(currentAccount).getInputPeer(peerId);
             prolongWebView.query_id = queryId;
@@ -265,11 +272,9 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     prolongWebView.reply_to.monoforum_peer_id = MessagesController.getInstance(currentAccount).getInputPeer(monoforumTopicId);
                     prolongWebView.reply_to.flags |= 32;
                 }
-                prolongWebView.flags |= 1;
             } else if (monoforumTopicId != 0) {
-                prolongWebView.reply_to = new TLRPC.TL_inputReplyToMonoForum();
+                prolongWebView.reply_to = new TLGen_InputReplyTo_inputReplyToMonoForum();
                 prolongWebView.reply_to.monoforum_peer_id = MessagesController.getInstance(currentAccount).getInputPeer(monoforumTopicId);
-                prolongWebView.flags |= 1;
             }
             ConnectionsManager.getInstance(currentAccount).sendRequest(prolongWebView, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (dismissed) {
@@ -309,6 +314,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         tab.ready = webViewContainer != null && webViewContainer.isPageLoaded();
         tab.themeIsDark = Theme.isCurrentThemeDark();
         tab.lastUrl = webViewContainer != null ? webViewContainer.getUrlLoaded() : null;
+        tab.sameOrigin = webViewContainer != null && webViewContainer.isBridgeRestrictedToOrigin();
+        tab.trustedOrigin = webViewContainer != null ? webViewContainer.getTrustedOrigin() : null;
         tab.expanded = swipeContainer != null && swipeContainer.getSwipeOffsetY() < 0 || forceExpnaded || isFullSize() || fullscreen;
         tab.fullscreen = fullscreen;
         tab.fullscreenBlur = fullscreenBlur;
@@ -385,7 +392,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         if (tab.webView != null) {
 //            tab.webView.resumeTimers();
             tab.webView.onResume();
-            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy);
+            webViewContainer.replaceWebView(currentAccount, tab.webView, tab.proxy, tab.trustedOrigin, tab.sameOrigin);
             webViewContainer.setState(tab.ready || tab.webView.isPageLoaded(), tab.lastUrl);
             if (Theme.isCurrentThemeDark() != tab.themeIsDark) {
                 webViewContainer.notifyThemeChanged();
@@ -418,7 +425,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         if (tab.error) {
             errorShown = true;
             createErrorContainer();
-            errorContainer.set(UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(botId)), errorCode = tab.errorDescription);
+            errorContainer.set(getWebViewName(), errorCode = tab.errorDescription);
             errorContainer.setDark(AndroidUtilities.computePerceivedBrightness(backgroundPaint.getColor()) <= .721f, false);
             errorContainer.setBackgroundColor(backgroundPaint.getColor());
             errorContainer.setVisibility(View.VISIBLE);
@@ -431,7 +438,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     public BotWebViewSheet(@NonNull Context context, Theme.ResourcesProvider resourcesProvider) {
         super(context, R.style.TransparentDialog);
         this.resourcesProvider = resourcesProvider;
-        lineColor = Theme.getColor(Theme.key_sheet_scrollUp);
+        lineColor = themedLineColor = Theme.getColor(Theme.key_sheet_scrollUp);
 
         swipeContainer = new ChatAttachAlertBotWebViewLayout.WebViewSwipeContainer(context) {
             @Override
@@ -518,7 +525,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             protected void onErrorShown(boolean shown, int errorCode, String description) {
                 if (shown) {
                     createErrorContainer();
-                    errorContainer.set(UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(botId)), description);
+                    errorContainer.set(getWebViewName(), description);
                     errorContainer.setDark(AndroidUtilities.computePerceivedBrightness(backgroundPaint.getColor()) <= .721f, false);
                     errorContainer.setBackgroundColor(backgroundPaint.getColor());
                     BotWebViewSheet.this.errorCode = description;
@@ -582,19 +589,19 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
             @Override
             public void onSendWebViewData(String data) {
-                if (queryId != 0 || sentWebViewData) {
+                if (isFakeWebView() || queryId != 0 || sentWebViewData) {
                     return;
                 }
                 sentWebViewData = true;
 
-                TLRPC.TL_messages_sendWebViewData sendWebViewData = new TLRPC.TL_messages_sendWebViewData();
+                TLMethod_messages_sendWebViewData sendWebViewData = new TLMethod_messages_sendWebViewData();
                 sendWebViewData.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                 sendWebViewData.random_id = Utilities.random.nextLong();
                 sendWebViewData.button_text = buttonText;
                 sendWebViewData.data = data;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(sendWebViewData, (response, error) -> {
-                    if (response instanceof TLRPC.TL_updates) {
-                        MessagesController.getInstance(currentAccount).processUpdates((TLRPC.TL_updates) response, false);
+                    if (response instanceof TLGen_Updates_updates) {
+                        MessagesController.getInstance(currentAccount).processUpdates((TLGen_Updates_updates) response, false);
                     }
                     AndroidUtilities.runOnUIThread(BotWebViewSheet.this::dismiss);
                 });
@@ -618,7 +625,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
             @Override
             public void onLocationGranted(boolean granted) {
-                final TLRPC.User bot = MessagesController.getInstance(currentAccount).getUser(botId);
+                final TLGen_User bot = MessagesController.getInstance(currentAccount).getUser(botId);
                 if (granted) {
                     BulletinFactory.UndoObject undo = new BulletinFactory.UndoObject();
                     undo.undoText = LocaleController.getString(R.string.UndoNoCaps);
@@ -651,15 +658,15 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
             @Override
             public void onEmojiStatusGranted(boolean granted) {
-                final TLRPC.User bot = MessagesController.getInstance(currentAccount).getUser(botId);
+                final TLGen_User bot = MessagesController.getInstance(currentAccount).getUser(botId);
                 if (granted) {
                     BulletinFactory.UndoObject undo = new BulletinFactory.UndoObject();
                     undo.onUndo = () -> {
-                        TL_bots.toggleUserEmojiStatusPermission req = new TL_bots.toggleUserEmojiStatusPermission();
+                        TLMethod_bots_toggleUserEmojiStatusPermission req = new TLMethod_bots_toggleUserEmojiStatusPermission();
                         req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                         req.enabled = false;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                            if (res instanceof TLRPC.TL_boolTrue) {
+                            if (TLGen_Bool.boolTrue.is(res)) {
                                 webViewContainer.notifyEmojiStatusAccess("cancelled");
                             } else {
                                 showBulletin(b -> b.makeForError(err));
@@ -693,25 +700,25 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             }
 
             @Override
-            public void onWebAppOpenInvoice(TLRPC.InputInvoice inputInvoice, String slug, TLObject response) {
+            public void onWebAppOpenInvoice(TLGen_InputInvoice inputInvoice, String slug, TLObject response) {
                 BaseFragment parentFragment = ((LaunchActivity) parentActivity).getActionBarLayout().getLastFragment();
                 PaymentFormActivity paymentFormActivity = null;
-                if (response instanceof TLRPC.TL_payments_paymentFormStars) {
+                if (response instanceof TLGen_payments_PaymentForm_paymentFormStars) {
                     AndroidUtilities.hideKeyboard(windowView);
                     final AlertDialog progressDialog = new AlertDialog(getContext(), AlertDialog.ALERT_TYPE_SPINNER);
                     progressDialog.showDelayed(150);
-                    StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLRPC.TL_payments_paymentFormStars) response, () -> {
+                    StarsController.getInstance(currentAccount).openPaymentForm(null, inputInvoice, (TLGen_payments_PaymentForm_paymentFormStars) response, () -> {
                         progressDialog.dismiss();
                     }, status -> {
                         webViewContainer.onInvoiceStatusUpdate(slug, status);
                     });
                     return;
-                } else if (response instanceof TLRPC.PaymentForm) {
-                    TLRPC.PaymentForm form = (TLRPC.PaymentForm) response;
+                } else if (response instanceof TLGen_payments_PaymentForm) {
+                    TLGen_payments_PaymentForm form = (TLGen_payments_PaymentForm) response;
                     MessagesController.getInstance(currentAccount).putUsers(form.users, false);
                     paymentFormActivity = new PaymentFormActivity(form, slug, parentFragment);
-                } else if (response instanceof TLRPC.PaymentReceipt) {
-                    paymentFormActivity = new PaymentFormActivity((TLRPC.PaymentReceipt) response);
+                } else if (response instanceof TLGen_payments_PaymentReceipt) {
+                    paymentFormActivity = new PaymentFormActivity((TLGen_payments_PaymentReceipt) response);
                 }
 
                 if (paymentFormActivity != null) {
@@ -741,7 +748,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             }
 
             @Override
-            public void onWebAppSwitchInlineQuery(TLRPC.User botUser, String query, List<String> chatTypes) {
+            public void onWebAppSwitchInlineQuery(TLGen_User botUser, String query, List<String> chatTypes) {
                 if (chatTypes.isEmpty()) {
                     if (parentActivity instanceof LaunchActivity) {
                         BaseFragment lastFragment = ((LaunchActivity) parentActivity).getActionBarLayout().getLastFragment();
@@ -790,6 +797,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                                 webViewContainer.destroyWebView();
                                 NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.webViewResultSent);
                                 NotificationCenter.getGlobalInstance().removeObserver(BotWebViewSheet.this, NotificationCenter.didSetNewTheme);
+                                NotificationCenter.getInstance(currentAccount).removeObserver(BotWebViewSheet.this, NotificationCenter.botDownloadsUpdate);
                                 if (!superDismissed) {
                                     BotWebViewSheet.super.dismiss();
                                     superDismissed = true;
@@ -828,12 +836,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 if (currentWebApp != null) {
                     return currentWebApp.title;
                 }
-                return null;
+                return isFakeWebView() ? getWebViewName() : null;
             }
 
             @Override
             public boolean isClipboardAvailable() {
-                return MediaDataController.getInstance(currentAccount).botInAttachMenu(botId) || MessagesController.getInstance(currentAccount).whitelistedBots.contains(botId);
+                return !isFakeWebView() && (MediaDataController.getInstance(currentAccount).botInAttachMenu(botId) || MessagesController.getInstance(currentAccount).whitelistedBots.contains(botId));
             }
 
             @Override
@@ -904,7 +912,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         fullscreenButtons = new BotFullscreenButtons(getContext());
         fullscreenButtons.setAlpha(0f);
         fullscreenButtons.setVisibility(View.GONE);
-        fullscreenBlur = !MessagesController.getInstance(currentAccount).disableBotFullscreenBlur && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;
+        fullscreenBlur = !MessagesController.getInstance(currentAccount).config.disableBotFullscreenBlur.get() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;
         fullscreenButtons.setParentRenderNode(fullscreenBlur ? swipeContainer.getRenderNode() : null);
         windowView.addView(fullscreenButtons, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL));
         fullscreenButtons.setOnCloseClickListener(() -> {
@@ -1014,8 +1022,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public boolean isGuardBotTab(long peerId, long queryId) {
         if (requestProps != null && requestProps.type == BotWebViewAttachedSheet.TYPE_WEB_VIEW_GUARD && (requestProps.peerId == peerId || requestProps.peerId == 0)) {
-            if (requestProps.response instanceof TLRPC.TL_webViewResultUrl) {
-                final long bQueryId = ((TLRPC.TL_webViewResultUrl) requestProps.response).query_id;
+            if (requestProps.response instanceof TLGen_WebViewResult) {
+                final long bQueryId = ((TLGen_WebViewResult) requestProps.response).query_id;
                 return bQueryId == queryId;
             }
         }
@@ -1054,6 +1062,57 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public void setParentActivity(Activity parentActivity) {
         this.parentActivity = parentActivity;
+    }
+
+    private boolean themedNavBarColor = true;
+    private boolean hasThemedActionBarSignature;
+    private int themedActionBarSignature;
+
+    private void applyThemeColorsHook() {
+        try {
+            if (actionBar == null || windowView == null || webViewContainer == null || backgroundPaint == null) {
+                return;
+            }
+            if (!overrideActionBarColor) {
+                final int color = getColor(actionBarColorKey < 0 ? Theme.key_windowBackgroundWhite : actionBarColorKey);
+                if (color != actionBarColor) {
+                    final int oldColor = actionBarColor;
+                    actionBarColor = color;
+                    if (actionBar.getBackground() instanceof android.graphics.drawable.ColorDrawable && ((android.graphics.drawable.ColorDrawable) actionBar.getBackground()).getColor() == oldColor) {
+                        actionBar.setBackgroundColor(actionBarColor);
+                    }
+                }
+            }
+            if (themedNavBarColor && botButtons != null) {
+                final int color = getColor(Theme.key_windowBackgroundGray);
+                if (color != navBarColor) {
+                    setNavigationBarColor(color, false);
+                    themedNavBarColor = true;
+                }
+            }
+            if (lineColor == themedLineColor) {
+                lineColor = themedLineColor = Theme.getColor(Theme.key_sheet_scrollUp);
+            }
+            // re-apply the action bar colors only when one of them changed (the setters rebuild popup drawables)
+            int signature = backgroundPaint.getColor();
+            if (!overrideActionBarColor) {
+                signature = 31 * signature + getColor(Theme.key_windowBackgroundWhiteBlackText);
+                signature = 31 * signature + getColor(Theme.key_actionBarWhiteSelector);
+                signature = 31 * signature + getColor(Theme.key_actionBarDefaultSubmenuBackground);
+                signature = 31 * signature + getColor(Theme.key_actionBarDefaultSubmenuItem);
+                signature = 31 * signature + getColor(Theme.key_actionBarDefaultSubmenuItemIcon);
+                signature = 31 * signature + getColor(Theme.key_dialogButtonSelector);
+            }
+            if (!hasThemedActionBarSignature || signature != themedActionBarSignature) {
+                hasThemedActionBarSignature = true;
+                themedActionBarSignature = signature;
+                updateActionBarColors();
+            }
+            updateLightStatusBar();
+            windowView.invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     private void updateActionBarColors() {
@@ -1139,7 +1198,20 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 Math.max(cutoutInsets.right, insets.getStableInsetRight()),
                 Math.max(cutoutInsets.bottom, insets.getStableInsetBottom())
             );
-            if (Build.VERSION.SDK_INT <= 28) {
+            if (Build.VERSION.SDK_INT == 29) {
+                // FLAG_LAYOUT_NO_LIMITS window gets no insets on Q, take them from the activity window
+                final Activity activity = AndroidUtilities.findActivity(getContext());
+                final WindowInsets activityInsets = activity != null && activity.getWindow() != null ? activity.getWindow().getDecorView().getRootWindowInsets() : null;
+                if (activityInsets != null) {
+                    this.insets.set(
+                        Math.max(this.insets.left, activityInsets.getStableInsetLeft()),
+                        Math.max(this.insets.top, activityInsets.getStableInsetTop()),
+                        Math.max(this.insets.right, activityInsets.getStableInsetRight()),
+                        Math.max(this.insets.bottom, activityInsets.getStableInsetBottom())
+                    );
+                }
+            }
+            if (Build.VERSION.SDK_INT <= 29) {
                 this.insets.top = Math.max(this.insets.top, AndroidUtilities.getStatusBarHeight(getContext()));
             }
             final androidx.core.graphics.Insets keyboardInsets = insetsCompat.getInsets(WindowInsetsCompat.Type.ime());
@@ -1166,8 +1238,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             AndroidUtilities.setLightNavigationBar(this, ColorUtils.calculateLuminance(navBarColor) >= 0.721f);
         }
 
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewTheme);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.botDownloadsUpdate);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.didSetNewTheme);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.botDownloadsUpdate);
     }
 
     public void updateFullscreenLayout() {
@@ -1347,6 +1419,17 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     Drawable verifiedDrawable;
 
+    private boolean isFakeWebView() {
+        return requestProps != null && requestProps.type == TYPE_FAKE_WEB_VIEW;
+    }
+
+    private String getWebViewName() {
+        if (isFakeWebView()) {
+            return requestProps.buttonText;
+        }
+        return UserObject.getUserName(MessagesController.getInstance(currentAccount).getUser(botId));
+    }
+
     public void requestWebView(BaseFragment fragment, WebViewRequestProps props) {
         this.requestProps = props;
         this.currentAccount = props.currentAccount;
@@ -1358,18 +1441,19 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         this.buttonText = props.buttonText;
         this.currentWebApp = props.app;
 
-        final TLRPC.User userbot = MessagesController.getInstance(currentAccount).getUser(botId);
-        CharSequence title = UserObject.getUserName(userbot);
+        final boolean fakeWebView = props.type == TYPE_FAKE_WEB_VIEW;
+        final TLGen_User userbot = fakeWebView ? null : MessagesController.getInstance(currentAccount).getUser(botId);
+        CharSequence title = fakeWebView ? props.buttonText : UserObject.getUserName(userbot);
         try {
             TextPaint tp = new TextPaint();
             tp.setTextSize(dp(20));
             title = Emoji.replaceEmoji(title, tp.getFontMetricsInt(), false);
         } catch (Exception ignore) {}
         actionBar.setTitle(title);
-        final TLRPC.UserFull userInfo = MessagesController.getInstance(currentAccount).getUserFull(botId);
+        final TLGen_UserFull userInfo = fakeWebView ? null : MessagesController.getInstance(currentAccount).getUserFull(botId);
         if (userbot != null && userbot.verified || userInfo != null && userInfo.user != null && userInfo.user.verified) {
             verifiedDrawable = getContext().getResources().getDrawable(R.drawable.verified_profile).mutate();
-            verifiedDrawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider), PorterDuff.Mode.SRC_IN));
+            ThemeBind.drawableColorFilter(actionBar.getTitleTextView(), verifiedDrawable, Theme.key_featuredStickers_addButton, resourcesProvider, PorterDuff.Mode.SRC_IN);
             verifiedDrawable.setAlpha(0xFF);
             actionBar.getTitleTextView().setDrawablePadding(dp(2));
             actionBar.getTitleTextView().setRightDrawable(new Drawable() {
@@ -1406,19 +1490,19 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             });
         }
         if (fullscreenButtons != null) {
-            fullscreenButtons.setName(UserObject.getUserName(userbot), userbot != null && userbot.verified);
+            fullscreenButtons.setName(fakeWebView ? props.buttonText : UserObject.getUserName(userbot), userbot != null && userbot.verified);
         }
         ActionBarMenu menu = actionBar.createMenu();
         menu.removeAllViews();
 
-        TLRPC.TL_attachMenuBot currentBot = null;
-        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+        TLGen_AttachMenuBot currentBot = null;
+        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
             if (bot.bot_id == botId) {
                 currentBot = bot;
                 break;
             }
         }
-        if (!fromTab) {
+        if (!fromTab && !fakeWebView) {
             if (userInfo != null) {
                 if (userInfo.bot_info != null && userInfo.bot_info.app_settings != null) {
                     applyAppBotSettings(userInfo.bot_info.app_settings, false);
@@ -1461,15 +1545,17 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
         final JSONObject themeParams = makeThemeParams(resourcesProvider);
 
-        webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
-        webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, null);
-        preloadShortcutBotIcon(props.botUser, currentBot);
+        webViewContainer.setBotUser(userbot);
+        if (!fakeWebView) {
+            webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, null);
+            preloadShortcutBotIcon(props.botUser, currentBot);
+        }
         if (props.response != null) {
             loadFromResponse();
         } else {
             switch (props.type) {
                 case TYPE_BOT_MENU_BUTTON: {
-                    TLRPC.TL_messages_requestWebView req = new TLRPC.TL_messages_requestWebView();
+                    TLMethod_messages_requestWebView req = new TLMethod_messages_requestWebView();
                     req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                     req.peer = MessagesController.getInstance(currentAccount).getInputPeer(botId);
                     req.platform = "android";
@@ -1477,12 +1563,10 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     req.fullscreen = props.fullscreen;
 
                     req.url = props.buttonUrl;
-                    req.flags |= 2;
 
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
-                        req.flags |= 4;
                     }
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1493,12 +1577,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                             loadFromResponse();
                         }
                     }));
-                    NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.webViewResultSent);
+                    NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.webViewResultSent);
 
                     break;
                 }
                 case TYPE_SIMPLE_WEB_VIEW_BUTTON: {
-                    TLRPC.TL_messages_requestSimpleWebView req = new TLRPC.TL_messages_requestSimpleWebView();
+                    TLMethod_messages_requestSimpleWebView req = new TLMethod_messages_requestSimpleWebView();
                     req.from_switch_webview = (props.flags & FLAG_FROM_INLINE_SWITCH) != 0;
                     req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                     req.platform = "android";
@@ -1506,17 +1590,14 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     req.compact = props.compact;
                     req.fullscreen = props.fullscreen;
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
-                        req.flags |= 1;
                     }
                     if (!TextUtils.isEmpty(props.buttonUrl)) {
-                        req.flags |= 8;
                         req.url = props.buttonUrl;
                     }
                     if (!TextUtils.isEmpty(props.startParam)) {
                         req.start_param = props.startParam;
-                        req.flags |= 16;
                     }
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1530,7 +1611,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     break;
                 }
                 case TYPE_WEB_VIEW_BUTTON: {
-                    TLRPC.TL_messages_requestWebView req = new TLRPC.TL_messages_requestWebView();
+                    TLMethod_messages_requestWebView req = new TLMethod_messages_requestWebView();
                     req.peer = MessagesController.getInstance(currentAccount).getInputPeer(peerId);
                     req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                     req.platform = "android";
@@ -1538,7 +1619,6 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     req.fullscreen = props.fullscreen;
                     if (props.buttonUrl != null) {
                         req.url = props.buttonUrl;
-                        req.flags |= 2;
                     }
 
                     if (replyToMsgId != 0) {
@@ -1547,17 +1627,14 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                             req.reply_to.monoforum_peer_id = MessagesController.getInstance(currentAccount).getInputPeer(monoforumTopicId);
                             req.reply_to.flags |= 32;
                         }
-                        req.flags |= 1;
                     } else if (monoforumTopicId != 0) {
-                        req.reply_to = new TLRPC.TL_inputReplyToMonoForum();
+                        req.reply_to = new TLGen_InputReplyTo_inputReplyToMonoForum();
                         req.reply_to.monoforum_peer_id = MessagesController.getInstance(currentAccount).getInputPeer(monoforumTopicId);
-                        req.flags |= 1;
                     }
 
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
-                        req.flags |= 4;
                     }
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1568,12 +1645,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                             loadFromResponse();
                         }
                     }));
-                    NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.webViewResultSent);
+                    NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.webViewResultSent);
                     break;
                 }
                 case TYPE_WEB_VIEW_BOT_APP: {
-                    TLRPC.TL_messages_requestAppWebView req = new TLRPC.TL_messages_requestAppWebView();
-                    TLRPC.TL_inputBotAppID botApp = new TLRPC.TL_inputBotAppID();
+                    TLMethod_messages_requestAppWebView req = new TLMethod_messages_requestAppWebView();
+                    TLGen_InputBotApp_inputBotAppID botApp = new TLGen_InputBotApp_inputBotAppID();
                     botApp.id = props.app.id;
                     botApp.access_hash = props.app.access_hash;
 
@@ -1587,13 +1664,11 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
                     if (!TextUtils.isEmpty(props.startParam)) {
                         req.start_param = props.startParam;
-                        req.flags |= 2;
                     }
 
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
-                        req.flags |= 4;
                     }
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1607,7 +1682,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     break;
                 }
                 case TYPE_WEB_VIEW_BOT_MAIN: {
-                    TLRPC.TL_messages_requestMainWebView req = new TLRPC.TL_messages_requestMainWebView();
+                    TLMethod_messages_requestMainWebView req = new TLMethod_messages_requestMainWebView();
 
                     req.bot = MessagesController.getInstance(currentAccount).getInputUser(props.botId);
                     req.platform = "android";
@@ -1618,13 +1693,11 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
                     if (!TextUtils.isEmpty(props.startParam)) {
                         req.start_param = props.startParam;
-                        req.flags |= 2;
                     }
 
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
-                        req.flags |= 1;
                     }
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
@@ -1638,11 +1711,11 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                     break;
                 }
                 case TYPE_WEB_VIEW_GUARD: {
-                    TLRPC.TL_messages_requestChatJoinWebView req = new TLRPC.TL_messages_requestChatJoinWebView();
+                    TLMethod_messages_requestChatJoinWebView req = new TLMethod_messages_requestChatJoinWebView();
                     req.platform = "android";
                     req.query_id = props.queryId;
                     if (themeParams != null) {
-                        req.theme_params = new TLRPC.TL_dataJSON();
+                        req.theme_params = new TLGen_DataJSON();
                         req.theme_params.data = themeParams.toString();
                     }
 
@@ -1654,17 +1727,46 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                             loadFromResponse();
                         }
                     }, ConnectionsManager.RequestFlagInvokeAfter | ConnectionsManager.RequestFlagFailOnServerErrors);
+                    break;
+                }
+                case TYPE_FAKE_WEB_VIEW: {
+                    if (!fromTab) {
+                        webViewContainer.loadUrl(currentAccount, props.buttonUrl, false);
+                    }
+                    break;
                 }
             }
         }
     }
 
+    public void requestWebView(BaseFragment fragment, int currentAccount, String name, String url) {
+        requestWebView(fragment, WebViewRequestProps.of(
+                currentAccount,
+                0,
+                0,
+                name,
+                url,
+                TYPE_FAKE_WEB_VIEW,
+                0,
+                0,
+                false,
+                null,
+                false,
+                null,
+                null,
+                0,
+                false,
+                false
+        ));
+    }
+
     private HashMap<BotDownloads.FileDownload, ActionBarMenuSubItem> fileItems = new HashMap<>();
     private ItemOptions options;
     private void openOptions() {
-        final TLRPC.User userbot = MessagesController.getInstance(currentAccount).getUser(botId);
-        TLRPC.TL_attachMenuBot currentBot = null;
-        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+        final boolean fakeWebView = isFakeWebView();
+        final TLGen_User userbot = MessagesController.getInstance(currentAccount).getUser(botId);
+        TLGen_AttachMenuBot currentBot = null;
+        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
             if (bot.bot_id == botId) {
                 currentBot = bot;
                 break;
@@ -1693,7 +1795,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
             o.addGap();
         }
         o
-            .addIf(onVerifiedAge == null, R.drawable.msg_bot, LocaleController.getString(R.string.BotWebViewOpenBot), () -> {
+            .addIf(onVerifiedAge == null && !fakeWebView, R.drawable.msg_bot, LocaleController.getString(R.string.BotWebViewOpenBot), () -> {
                 if (parentActivity instanceof LaunchActivity) {
                     ((LaunchActivity) parentActivity).presentFragment(ChatActivity.of(botId));
                 }
@@ -1712,15 +1814,20 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
                 progressView.setAlpha(1f);
                 progressView.setVisibility(View.VISIBLE);
 
-                webViewContainer.setBotUser(MessagesController.getInstance(currentAccount).getUser(botId));
-                webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, null);
+                webViewContainer.setBotUser(fakeWebView ? null : MessagesController.getInstance(currentAccount).getUser(botId));
+                if (!fakeWebView) {
+                    webViewContainer.loadFlickerAndSettingsItem(currentAccount, botId, null);
+                }
                 webViewContainer.reload();
             })
             .addIf(onVerifiedAge == null && userbot != null && userbot.bot_has_main_app, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut), () -> {
                 MediaDataController.getInstance(currentAccount).installShortcut(botId, MediaDataController.SHORTCUT_TYPE_ATTACHED_BOT);
             })
-            .addIf(onVerifiedAge == null, R.drawable.menu_intro, LocaleController.getString(R.string.BotWebViewToS), () -> {
+            .addIf(onVerifiedAge == null && !fakeWebView, R.drawable.menu_intro, LocaleController.getString(R.string.BotWebViewToS), () -> {
                 Browser.openUrl(getContext(), LocaleController.getString(R.string.BotWebViewToSLink));
+            })
+            .addIf(onVerifiedAge == null && !fakeWebView, R.drawable.msg_report, LocaleController.getString(R.string.BotWebViewReportBot), () -> {
+                ReportBottomSheet.openChat(currentAccount, getContext(), BulletinFactory.of(Bulletin.BulletinWindow.make(getContext()), resourcesProvider), botId);
             })
             .addIf(onVerifiedAge == null && currentBot != null && (currentBot.show_in_side_menu || currentBot.show_in_attach_menu), R.drawable.msg_delete, LocaleController.getString(R.string.BotWebViewDeleteBot), () -> {
                 deleteBot(currentAccount, botId, () -> dismiss());
@@ -1859,12 +1966,14 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     private void loadFromResponse() {
         if (requestProps == null) return;
         final long pollTimeout = Math.max(0, POLL_PERIOD - (System.currentTimeMillis() - requestProps.responseTime));
+        boolean sameOrigin = false;
         String url = null;
         fullsize = null;
-        if (requestProps.response instanceof TLRPC.TL_webViewResultUrl) {
-            TLRPC.TL_webViewResultUrl resultUrl = (TLRPC.TL_webViewResultUrl) requestProps.response;
+        if (requestProps.response instanceof TLGen_WebViewResult) {
+            TLGen_WebViewResult resultUrl = (TLGen_WebViewResult) requestProps.response;
             queryId = resultUrl.query_id;
             url = resultUrl.url;
+            sameOrigin = resultUrl.same_origin;
             fullsize = resultUrl.fullsize;
             if (!fromTab) {
                 setFullscreen(resultUrl.fullscreen, !fromTab);
@@ -1880,7 +1989,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         }
         if (url != null && !fromTab) {
             MediaDataController.getInstance(currentAccount).increaseWebappRating(requestProps.botId);
-            webViewContainer.loadUrl(currentAccount, url);
+            webViewContainer.loadUrl(currentAccount, url, sameOrigin);
         }
         AndroidUtilities.runOnUIThread(pollRunnable, pollTimeout);
         if (swipeContainer != null) {
@@ -1888,9 +1997,9 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         }
     }
 
-    private void preloadShortcutBotIcon(TLRPC.User botUser, TLRPC.TL_attachMenuBot currentBot) {
+    private void preloadShortcutBotIcon(TLGen_User botUser, TLGen_AttachMenuBot currentBot) {
         if (currentBot != null && currentBot.show_in_side_menu && !MediaDataController.getInstance(currentAccount).isShortcutAdded(botId, MediaDataController.SHORTCUT_TYPE_ATTACHED_BOT)) {
-            TLRPC.User user = botUser;
+            TLGen_User user = botUser;
             if (user == null) {
                 user = MessagesController.getInstance(currentAccount).getUser(botId);
             }
@@ -1905,8 +2014,8 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
 
     public static void deleteBot(int currentAccount, long botId, Runnable onDone) {
         String description;
-        TLRPC.TL_attachMenuBot currentBot = null;
-        for (TLRPC.TL_attachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
+        TLGen_AttachMenuBot currentBot = null;
+        for (TLGen_AttachMenuBot bot : MediaDataController.getInstance(currentAccount).getAttachMenuBots().bots) {
             if (bot.bot_id == botId) {
                 currentBot = bot;
                 break;
@@ -1917,12 +2026,12 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         }
         String botName = currentBot.short_name;
         description = LocaleController.formatString(R.string.BotRemoveFromMenu, botName);
-        TLRPC.TL_attachMenuBot finalCurrentBot = currentBot;
+        TLGen_AttachMenuBot finalCurrentBot = currentBot;
         new AlertDialog.Builder(LaunchActivity.getLastFragment().getContext())
                 .setTitle(LocaleController.getString(R.string.BotRemoveFromMenuTitle))
                 .setMessage(AndroidUtilities.replaceTags(description))
                 .setPositiveButton(LocaleController.getString(R.string.OK), (dialogInterface, i) -> {
-                    TLRPC.TL_messages_toggleBotInAttachMenu req = new TLRPC.TL_messages_toggleBotInAttachMenu();
+                    TLMethod_messages_toggleBotInAttachMenu req = new TLMethod_messages_toggleBotInAttachMenu();
                     req.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                     req.enabled = false;
                     ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -2025,7 +2134,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     public boolean onCheckDismissByUser() {
         if (needCloseConfirmation) {
             String botName = null;
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(botId);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(botId);
             if (user != null) {
                 botName = ContactsController.formatName(user.first_name, user.last_name);
             }
@@ -2219,7 +2328,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     public void setFullscreen(boolean fullscreen, boolean animated, boolean blur) {
         if (this.fullscreen == fullscreen) return;
         this.fullscreen = fullscreen;
-        this.fullscreenBlur = blur && !MessagesController.getInstance(currentAccount).disableBotFullscreenBlur && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;
+        this.fullscreenBlur = blur && !MessagesController.getInstance(currentAccount).config.disableBotFullscreenBlur.get() && SharedConfig.getDevicePerformanceClass() >= SharedConfig.PERFORMANCE_CLASS_HIGH;
         if (fullscreenAnimator != null) {
             fullscreenAnimator.cancel();
         }
@@ -2335,6 +2444,7 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
     }
 
     public void setNavigationBarColor(int color, boolean animated) {
+        themedNavBarColor = false;
         int from = navBarColor;
         int to = color;
 
@@ -2443,9 +2553,26 @@ public class BotWebViewSheet extends Dialog implements NotificationCenter.Notifi
         return windowView;
     }
 
-    public class WindowView extends SizeNotifierFrameLayout implements BottomSheetTabsOverlay.SheetView {
+    public class WindowView extends SizeNotifierFrameLayout implements BottomSheetTabsOverlay.SheetView, Theme.Colorable {
         public WindowView(Context context) {
             super(context);
+        }
+
+        @Override
+        public void updateColors() {
+            applyThemeColorsHook();
+        }
+
+        @Override
+        public void addColorKeys(HashSet<Integer> colors) {
+            colors.add(Theme.key_windowBackgroundWhite);
+            colors.add(Theme.key_windowBackgroundGray);
+            colors.add(Theme.key_windowBackgroundWhiteBlackText);
+            colors.add(Theme.key_actionBarWhiteSelector);
+            colors.add(Theme.key_actionBarDefaultSubmenuBackground);
+            colors.add(Theme.key_actionBarDefaultSubmenuItem);
+            colors.add(Theme.key_actionBarDefaultSubmenuItemIcon);
+            colors.add(Theme.key_dialogButtonSelector);
         }
 
         {

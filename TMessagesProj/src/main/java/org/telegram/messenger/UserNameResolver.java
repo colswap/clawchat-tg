@@ -3,11 +3,9 @@ package org.telegram.messenger;
 import android.text.TextUtils;
 import android.util.LruCache;
 
-import com.google.android.exoplayer2.util.Consumer;
-
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLMethod;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.LaunchActivity;
@@ -25,22 +23,22 @@ public class UserNameResolver {
     }
 
     LruCache<String, CachedPeer> resolvedCache = new LruCache<>(100);
-    HashMap<String, ArrayList<Consumer<Long>>> resolvingConsumers = new HashMap<>();
+    HashMap<String, ArrayList<Utilities.Callback<Long>>> resolvingConsumers = new HashMap<>();
 
-    public Runnable resolve(String username, Consumer<Long> resolveConsumer) {
+    public Runnable resolve(String username, Utilities.Callback<Long> resolveConsumer) {
         return resolve(username, null, resolveConsumer);
     }
 
-    public Runnable resolve(String username, String referrer, Consumer<Long> resolveConsumer) {
+    public Runnable resolve(String username, String referrer, Utilities.Callback<Long> resolveConsumer) {
         return resolve(username, referrer, false, resolveConsumer);
     }
 
-    public Runnable resolve(String username, String referrer, boolean force, Consumer<Long> resolveConsumer) {
+    public Runnable resolve(String username, String referrer, boolean force, Utilities.Callback<Long> resolveConsumer) {
         if (TextUtils.isEmpty(referrer) && !force) {
             CachedPeer cachedPeer = resolvedCache.get(username);
             if (cachedPeer != null) {
                 if (System.currentTimeMillis() - cachedPeer.time < CACHE_TIME) {
-                    resolveConsumer.accept(cachedPeer.peerId);
+                    resolveConsumer.run(cachedPeer.peerId);
                     FileLog.d("resolve username from cache " + username + " " + cachedPeer.peerId);
                     return null;
                 } else {
@@ -49,7 +47,7 @@ public class UserNameResolver {
             }
         }
 
-        ArrayList<Consumer<Long>> consumers = resolvingConsumers.get(username);
+        ArrayList<Utilities.Callback<Long>> consumers = resolvingConsumers.get(username);
         if (consumers != null) {
             consumers.add(resolveConsumer);
             return null;
@@ -59,34 +57,33 @@ public class UserNameResolver {
         resolvingConsumers.put(username, consumers);
 
 
-        TLObject req;
+        TLMethod<?> req;
         if (AndroidUtilities.isNumeric(username)) {
-            TLRPC.TL_contacts_resolvePhone resolvePhone = new TLRPC.TL_contacts_resolvePhone();
+            TLMethod_contacts_resolvePhone resolvePhone = new TLMethod_contacts_resolvePhone();
             resolvePhone.phone = username;
             req = resolvePhone;
         } else {
-            TLRPC.TL_contacts_resolveUsername resolveUsername = new TLRPC.TL_contacts_resolveUsername();
+            TLMethod_contacts_resolveUsername resolveUsername = new TLMethod_contacts_resolveUsername();
             resolveUsername.username = username;
             if (!TextUtils.isEmpty(referrer)) {
-                resolveUsername.flags |= 1;
                 resolveUsername.referer = referrer;
             }
             req = resolveUsername;
         }
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            ArrayList<Consumer<Long>> finalConsumers = resolvingConsumers.remove(username);
+            ArrayList<Utilities.Callback<Long>> finalConsumers = resolvingConsumers.remove(username);
             if (finalConsumers == null) {
                 return;
             }
             if (error != null) {
                 if (error != null && error.text != null && "STARREF_EXPIRED".equals(error.text)) {
                     for (int i = 0; i < finalConsumers.size(); i++) {
-                        finalConsumers.get(i).accept(Long.MAX_VALUE);
+                        finalConsumers.get(i).run(Long.MAX_VALUE);
                     }
                     return;
                 }
                 for (int i = 0; i < finalConsumers.size(); i++) {
-                    finalConsumers.get(i).accept(null);
+                    finalConsumers.get(i).run(null);
                 }
 
                 if (error != null && error.text != null && error.text.contains("FLOOD_WAIT")) {
@@ -97,7 +94,7 @@ public class UserNameResolver {
                 }
                 return;
             }
-            TLRPC.TL_contacts_resolvedPeer res = (TLRPC.TL_contacts_resolvedPeer) response;
+            TLGen_contacts_ResolvedPeer res = (TLGen_contacts_ResolvedPeer) response;
 
             MessagesController.getInstance(currentAccount).putUsers(res.users, false);
             MessagesController.getInstance(currentAccount).putChats(res.chats, false);
@@ -106,7 +103,7 @@ public class UserNameResolver {
             long peerId = MessageObject.getPeerId(res.peer);
             resolvedCache.put(username, new CachedPeer(peerId));
             for (int i = 0; i < finalConsumers.size(); i++) {
-                finalConsumers.get(i).accept(peerId);
+                finalConsumers.get(i).run(peerId);
             }
         }, ConnectionsManager.RequestFlagFailOnServerErrors));
         return () -> {
@@ -115,7 +112,7 @@ public class UserNameResolver {
         };
     };
 
-    public void update(TLRPC.User oldUser, TLRPC.User user) {
+    public void update(TLGen_User oldUser, TLGen_User user) {
         if (oldUser == null || user == null || oldUser.username == null || TextUtils.equals(oldUser.username, user.username)) {
             return;
         }
@@ -125,7 +122,7 @@ public class UserNameResolver {
         }
     }
 
-    public void update(TLRPC.Chat oldChat, TLRPC.Chat chat) {
+    public void update(TLGen_Chat oldChat, TLGen_Chat chat) {
         if (oldChat == null || chat == null || oldChat.username == null || TextUtils.equals(oldChat.username, chat.username)) {
             return;
         }

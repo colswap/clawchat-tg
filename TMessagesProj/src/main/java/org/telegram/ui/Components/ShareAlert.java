@@ -93,6 +93,7 @@ import org.telegram.tgnet.NativeByteBuffer;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
@@ -102,6 +103,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Adapters.DialogsSearchAdapter;
 import org.telegram.ui.Adapters.SearchAdapterHelper;
 import org.telegram.ui.Cells.GraySectionCell;
@@ -114,21 +116,20 @@ import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.BlurredBackgroundWithFadeDrawable;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
-import org.telegram.ui.Components.blur3.RenderNodeWithHash;
-import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
-import org.telegram.ui.Components.blur3.capture.IBlur3Hash;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
-import org.telegram.ui.Components.chat.ViewPositionWatcher;
+import org.telegram.utils.glass.source.GlassSourceColor;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
+import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.DialogsActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.MessageStatisticActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
 import org.telegram.ui.Stories.DarkThemeResourceProvider;
+import org.telegram.utils.glass.GlassEngine;
+import org.telegram.utils.glass.positions.GlassPositionsArray;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -138,6 +139,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
+import me.vkryl.core.BitwiseUtils;
+
 public class ShareAlert extends BottomSheet implements NotificationCenter.NotificationCenterDelegate {
 
     private FrameLayout frameLayout;
@@ -146,6 +149,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private ChatActivityEnterView.SendButton writeButton;
     private FrameLayout writeButtonContainer;
     private FrameLayout pickerBottom;
+    private float sheetBackgroundTop; // inner top of the sheet background, in containerView coordinates
     private View bottomFadeView;
     private FrameLayout pickerBottomLayout;
     private LinearLayout linkContainer;
@@ -171,8 +175,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private Drawable shadowDrawable;
     private View[] shadow = new View[2];
     private AnimatorSet[] shadowAnimation = new AnimatorSet[2];
-    protected LongSparseArray<TLRPC.Dialog> selectedDialogs = new LongSparseArray<>();
-    protected Map<TLRPC.Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>();
+    protected LongSparseArray<TLGen_Dialog> selectedDialogs = new LongSparseArray<>();
+    protected Map<TLGen_Dialog, TLRPC.TL_forumTopic> selectedDialogTopics = new HashMap<>();
     private SwitchView switchView;
     private int containerViewTop = -1;
     private boolean fullyShown = false;
@@ -195,7 +199,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
 
-    private TLRPC.TL_exportedMessageLink exportedMessageLink;
+    private TLGen_ExportedMessageLink exportedMessageLink;
     private boolean loadingLink;
     private boolean copyLinkOnEnd;
 
@@ -220,7 +224,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private boolean updateSearchAdapter;
 
     private SpringAnimation topicsAnimation;
-    private TLRPC.Dialog selectedTopicDialog;
+    private TLGen_Dialog selectedTopicDialog;
 
     private SizeNotifierFrameLayout sizeNotifierFrameLayout;
     private ArrayList<DialogsSearchAdapter.RecentSearchObject> recentSearchObjects = new ArrayList<>();
@@ -263,7 +267,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             rect = new RectF();
 
             searchBackground = new View(context);
-            searchBackground.setBackgroundDrawable(Theme.createRoundRectDrawable(dp(18), getThemedColor(Theme.key_dialogSearchBackground)));
+            ThemeBind.fillBackground(searchBackground, Theme.createRoundRectDrawable(dp(18), getThemedColor(Theme.key_dialogSearchBackground)), ThemeBind.of(Theme.key_dialogSearchBackground), ShareAlert.this.resourcesProvider);
             addView(searchBackground, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 14, 0, 14, 0));
 
             slidingView = new View(context) {
@@ -295,7 +299,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             addView(slidingView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 36, Gravity.LEFT | Gravity.TOP, 14, 0, 14, 0));
 
             leftTab = new SimpleTextView(context);
-            leftTab.setTextColor(getThemedColor(Theme.key_voipgroup_nameText));
+            ThemeBind.textColor(leftTab, Theme.key_voipgroup_nameText, ShareAlert.this.resourcesProvider);
             leftTab.setTextSize(13);
             leftTab.setLeftDrawable(R.drawable.msg_tabs_mic1);
             leftTab.setText(LocaleController.getString(R.string.VoipGroupInviteCanSpeak));
@@ -304,7 +308,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             leftTab.setOnClickListener(v -> switchToTab(0));
 
             rightTab = new SimpleTextView(context);
-            rightTab.setTextColor(getThemedColor(Theme.key_voipgroup_nameText));
+            ThemeBind.textColor(rightTab, Theme.key_voipgroup_nameText, ShareAlert.this.resourcesProvider);
             rightTab.setTextSize(13);
             rightTab.setLeftDrawable(R.drawable.msg_tabs_mic2);
             rightTab.setText(LocaleController.getString(R.string.VoipGroupInviteListenOnly));
@@ -387,57 +391,40 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         super(context, true, theme);
         AndroidUtilities.enableEdgeToEdge(getWindow());
 
-        iBlur3SourceColor = new BlurredBackgroundSourceColor();
-        iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        iBlur3SourceColor = glassEngine.createThemedColorSource(() -> getThemedColor(Theme.key_windowBackgroundWhite));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SharedConfig.chatBlurEnabled()) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
-            iBlur3SourceGlass = new BlurredBackgroundSourceRenderNode(null);
-            iBlur3SourceGlass.setupRenderer(new RenderNodeWithHash.Renderer() {
-                @Override
-                public void renderNodeCalculateHash(IBlur3Hash hash) {
-                    hash.add(getThemedColor(Theme.key_windowBackgroundWhite));
-                    hash.add(SharedConfig.chatBlurEnabled());
-                }
+            glassEngine.addNoiseSuppressor(scrollableViewNoiseSuppressor);
 
-                @Override
-                public void renderNodeUpdateDisplayList(Canvas canvas) {
-                    canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
-                    if (SharedConfig.chatBlurEnabled()) {
-                        scrollableViewNoiseSuppressor.draw(canvas, DownscaleScrollableNoiseSuppressor.DRAW_GLASS);
-                    }
-                }
-            });
+            iBlur3SourceGlass = new GlassSourceRenderNode(iBlur3SourceColor);
+            iBlur3SourceGlass.setUnderSource(iBlur3SourceColor);
+            iBlur3SourceGlass.setScrollableNoiseSuppressor(scrollableViewNoiseSuppressor, DownscaleScrollableNoiseSuppressor.DRAW_GLASS);
 
-            iBlur3SourceGlassFrosted = new BlurredBackgroundSourceRenderNode(null);
-            iBlur3SourceGlassFrosted.setupRenderer(new RenderNodeWithHash.Renderer() {
-                @Override
-                public void renderNodeCalculateHash(IBlur3Hash hash) {
-                    hash.add(getThemedColor(Theme.key_windowBackgroundWhite));
-                    hash.add(SharedConfig.chatBlurEnabled());
-                }
-
-                @Override
-                public void renderNodeUpdateDisplayList(Canvas canvas) {
-                    canvas.drawColor(getThemedColor(Theme.key_windowBackgroundWhite));
-                    if (SharedConfig.chatBlurEnabled()) {
-                        scrollableViewNoiseSuppressor.draw(canvas, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
-                    }
-                }
-            });
+            iBlur3SourceGlassFrosted = new GlassSourceRenderNode(iBlur3SourceColor);
+            iBlur3SourceGlassFrosted.setUnderSource(iBlur3SourceColor);
+            iBlur3SourceGlassFrosted.setScrollableNoiseSuppressor(scrollableViewNoiseSuppressor, DownscaleScrollableNoiseSuppressor.DRAW_FROSTED_GLASS);
 
             iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlass);
-            iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+            iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(true);
+            iBlur3FactoryLiquidGlass.setOutset(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? dp(8) : dp(48));
+            iBlur3FactoryLiquidGlass.setGlassEngine(glassEngine);
+
             iBlur3FactoryFrostedLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlassFrosted);
-            iBlur3FactoryFrostedLiquidGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+            iBlur3FactoryFrostedLiquidGlass.setLiquidGlassEffectAllowed(true);
+            iBlur3FactoryFrostedLiquidGlass.setOutset(dp(48));
+            iBlur3FactoryFrostedLiquidGlass.setGlassEngine(glassEngine);
+
+            iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
+            iBlur3FactoryFade.setGlassEngine(glassEngine);
         } else {
             scrollableViewNoiseSuppressor = null;
             iBlur3SourceGlassFrosted = null;
             iBlur3SourceGlass = null;
-            iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
-            iBlur3FactoryFrostedLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
-        }
-        iBlur3FactoryFade = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
 
+            final BlurredBackgroundDrawableViewFactory factory = new BlurredBackgroundDrawableViewFactory(iBlur3SourceColor);
+            factory.setGlassEngine(glassEngine);
+            iBlur3FactoryFade = iBlur3FactoryLiquidGlass = iBlur3FactoryFrostedLiquidGlass  = factory;
+        }
 
         this.resourcesProvider = theme;
         this.includeStory = includeStory;
@@ -511,12 +498,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         if (channel) {
             loadingLink = true;
-            TLRPC.TL_channels_exportMessageLink req = new TLRPC.TL_channels_exportMessageLink();
+            TLMethod_channels_exportMessageLink req = new TLMethod_channels_exportMessageLink();
             req.id = messages.get(0).getId();
             req.channel = MessagesController.getInstance(currentAccount).getInputChannel(messages.get(0).messageOwner.peer_id.channel_id);
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (response != null) {
-                    exportedMessageLink = (TLRPC.TL_exportedMessageLink) response;
+                    exportedMessageLink = (TLGen_ExportedMessageLink) response;
                     updateLinkTextView();
                     if (copyLinkOnEnd) {
                         copyLink(context);
@@ -638,33 +625,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         return !commentTextView.isPopupVisible();
                     }
                 };
-            }
-
-            @Override
-            protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
-                if (gridView.getVisibility() == View.VISIBLE && gridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(gridView.getX(), gridView.getY());
-                    gridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-                if (topicsGridView.getVisibility() == View.VISIBLE && topicsGridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(topicsGridView.getX(), topicsGridView.getY());
-                    topicsGridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-                if (searchGridView.getVisibility() == View.VISIBLE && searchGridView.getAlpha() >= 0.0f) {
-                    blurCanvas.save();
-                    blurCanvas.translate(searchGridView.getX(), searchGridView.getY());
-                    searchGridView.draw(blurCanvas);
-                    blurCanvas.restore();
-                }
-            }
-
-            @Override
-            protected Theme.ResourcesProvider getResourceProvider() {
-                return ShareAlert.this.resourcesProvider;
             }
 
             @Override
@@ -927,6 +887,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 shadowDrawable.setBounds(0, top, getMeasuredWidth(), height);
                 shadowDrawable.draw(canvas);
+                final float newSheetBackgroundTop = top + backgroundPaddingTop + currentPanTranslationY;
+                if (sheetBackgroundTop != newSheetBackgroundTop) {
+                    sheetBackgroundTop = newSheetBackgroundTop;
+                    frameLayout.invalidate();
+                }
 
                 if (bulletinContainer2 != null) {
                     if (top <= systemInsets.top && bulletinContainer2.getChildCount() > 0) {
@@ -953,6 +918,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     int flags = getSystemUiVisibility();
+                    lightStatusBar = AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_dialogBackground)) > .721f;
                     boolean shouldBeLightStatusBar = lightStatusBar && statusBarHeight > systemInsets.top * .5f;
                     boolean isLightStatusBar = (flags & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) > 0;
                     if (shouldBeLightStatusBar != isLightStatusBar) {
@@ -971,18 +937,6 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
             @Override
             protected void dispatchDraw(Canvas canvas) {
-                if (Build.VERSION.SDK_INT >= 31 && scrollableViewNoiseSuppressor != null) {
-                    blur3_InvalidateBlur();
-                    if (iBlur3SourceGlassFrosted != null) {
-                        iBlur3SourceGlassFrosted.setSize(containerView.getMeasuredWidth(), containerView.getMeasuredHeight());
-                        iBlur3SourceGlassFrosted.updateDisplayListIfNeeded();
-                    }
-                    if (iBlur3SourceGlass != null) {
-                        iBlur3SourceGlass.setSize(containerView.getMeasuredWidth(), containerView.getMeasuredHeight());
-                        iBlur3SourceGlass.updateDisplayListIfNeeded();
-                    }
-                }
-
                 canvas.save();
                 canvas.clipRect(0, getPaddingTop() + currentPanTranslationY, getMeasuredWidth(), getMeasuredHeight() + currentPanTranslationY + dp(50));
                 super.dispatchDraw(canvas);
@@ -1007,16 +961,37 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         };
         containerView = sizeNotifierFrameLayout;
 
-        iBlur3FactoryLiquidGlass.setSourceRootView(new ViewPositionWatcher(containerView), containerView);
-        iBlur3FactoryFrostedLiquidGlass.setSourceRootView(new ViewPositionWatcher(containerView), containerView);
-        iBlur3FactoryFade.setSourceRootView(new ViewPositionWatcher(containerView), containerView);
-
         containerView.setWillNotDraw(false);
         containerView.setClipChildren(false);
         containerView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, systemInsets.bottom);
 
         frameLayout = new FrameLayout(context);
-        frameLayout.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
+        frameLayout.setBackground(new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path path = new Path();
+            @Override
+            public void draw(@NonNull Canvas canvas) {
+                // the sheet's rounded top starts above the header: cut the header's corners along the same curve
+                final android.graphics.Rect b = getBounds();
+                final float r = dp(25);
+                final float sheetTop = Math.min(b.top, sheetBackgroundTop - frameLayout.getY());
+                paint.setColor(getThemedColor(Theme.key_dialogBackground));
+                path.rewind();
+                path.addRoundRect(b.left, sheetTop, b.right, b.bottom + r, r, r, Path.Direction.CW);
+                canvas.save();
+                canvas.clipRect(b);
+                canvas.drawPath(path, paint);
+                canvas.restore();
+            }
+            @Override
+            public void setAlpha(int alpha) {}
+            @Override
+            public void setColorFilter(@Nullable android.graphics.ColorFilter colorFilter) {}
+            @Override
+            public int getOpacity() {
+                return android.graphics.PixelFormat.TRANSLUCENT;
+            }
+        });
 
         if (darkTheme && linkToCopy[1] != null) {
             switchView = new SwitchView(context) {
@@ -1088,10 +1063,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         topicsBackActionBar = new ActionBar(context);
         topicsBackActionBar.setOccupyStatusBar(false);
         topicsBackActionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        topicsBackActionBar.setTitleColor(getThemedColor(Theme.key_dialogTextBlack));
-        topicsBackActionBar.setSubtitleColor(getThemedColor(Theme.key_dialogTextGray2));
-        topicsBackActionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2), false);
-        topicsBackActionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarWhiteSelector), false);
+        ThemeBind.actionBarTitleColor(topicsBackActionBar, Theme.key_dialogTextBlack, resourcesProvider);
+        ThemeBind.actionBarSubtitleColor(topicsBackActionBar, Theme.key_dialogTextGray2, resourcesProvider);
+        ThemeBind.actionBarItemsColor(topicsBackActionBar, Theme.key_windowBackgroundWhiteGrayText2, false);
+        ThemeBind.actionBarItemsBackgroundColor(topicsBackActionBar, Theme.key_actionBarWhiteSelector, false);
         topicsBackActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -1122,7 +1097,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         });
         topicsGridView.setAdapter(shareTopicsAdapter = new ShareTopicsAdapter(context));
-        topicsGridView.setGlowColor(getThemedColor(Theme.key_dialogScrollGlow));
+        ThemeBind.listGlowColor(topicsGridView, Theme.key_dialogScrollGlow, resourcesProvider);
         topicsGridView.setVerticalScrollBarEnabled(false);
         topicsGridView.setHorizontalScrollBarEnabled(false);
         topicsGridView.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -1182,8 +1157,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         gridView.setClipToPadding(false);
         gridView.setLayoutManager(layoutManager = new GridLayoutManager(getContext(), 4));
 
-        iBlur3Capture = new ViewGroupPartRenderer(gridView, containerView, gridView::drawChild);
-
+        iBlur3Capture = (canvas, position) -> Blur3Utils.captureRelativeParent(gridView, canvas, position, gridView, containerView);
 
         layoutManager.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
             @Override
@@ -1213,12 +1187,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         });
         containerView.addView(gridView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 0, 0, 0, 0));
         gridView.setAdapter(listAdapter = new ShareDialogsAdapter(context));
-        gridView.setGlowColor(getThemedColor(Theme.key_dialogScrollGlow));
+        ThemeBind.listGlowColor(gridView, Theme.key_dialogScrollGlow, resourcesProvider);
         gridView.setOnItemClickListener((view, position) -> {
             if (position < 0) {
                 return;
             }
-            TLRPC.Dialog dialog = listAdapter.getItem(position);
+            TLGen_Dialog dialog = listAdapter.getItem(position);
             if (dialog == null) {
                 return;
             }
@@ -1234,12 +1208,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 if (Bulletin.getVisibleBulletin() != null && Bulletin.getVisibleBulletin().getLayout() != null && Bulletin.getVisibleBulletin().getLayout().getParent() instanceof View && ((View) Bulletin.getVisibleBulletin().getLayout().getParent()).getParent() == bulletinContainer2) {
                     Bulletin.hideVisible();
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && scrollableViewNoiseSuppressor != null) {
-                    scrollableViewNoiseSuppressor.onScrolled(dx, dy);
-                    blur3_InvalidateBlur();
-                }
             }
         });
+        glassEngine.addScrolledView(gridView);
 
         searchGridView = new RecyclerListView(context, resourcesProvider) {
 
@@ -1275,7 +1246,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             if (position < 0) {
                 return;
             }
-            TLRPC.Dialog dialog = searchAdapter.getItem(position);
+            TLGen_Dialog dialog = searchAdapter.getItem(position);
             if (dialog == null) {
                 return;
             }
@@ -1313,7 +1284,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         });
         searchGridView.setAdapter(searchAdapter);
-        searchGridView.setGlowColor(getThemedColor(Theme.key_dialogScrollGlow));
+        ThemeBind.listGlowColor(searchGridView, Theme.key_dialogScrollGlow, resourcesProvider);
 
         recyclerItemsEnterAnimator = new RecyclerItemsEnterAnimator(searchGridView, true);
 
@@ -1324,7 +1295,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         searchEmptyView.setAnimateLayoutChange(true);
         searchEmptyView.showProgress(false, false);
         if (darkTheme) {
-            searchEmptyView.title.setTextColor(getThemedColor(Theme.key_voipgroup_nameText));
+            ThemeBind.textColor(searchEmptyView.title, Theme.key_voipgroup_nameText, resourcesProvider);
         }
         searchEmptyView.title.setText(LocaleController.getString(R.string.NoResult));
         searchGridView.setEmptyView(searchEmptyView);
@@ -1346,7 +1317,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         FrameLayout.LayoutParams frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.TOP | Gravity.LEFT);
         frameLayoutParams.topMargin = dp(darkTheme && linkToCopy[1] != null ? 111 : 58);
         shadow[0] = new View(context);
-        shadow[0].setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(shadow[0], Theme.key_dialogShadowLine, resourcesProvider);
         shadow[0].setAlpha(0.0f);
         shadow[0].setTag(1);
         containerView.addView(shadow[0], frameLayoutParams);
@@ -1356,7 +1327,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         frameLayoutParams = new FrameLayout.LayoutParams(LayoutHelper.MATCH_PARENT, AndroidUtilities.getShadowHeight(), Gravity.BOTTOM | Gravity.LEFT);
         frameLayoutParams.bottomMargin = dp(48);
         shadow[1] = new View(context);
-        shadow[1].setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(shadow[1], Theme.key_dialogShadowLine, resourcesProvider);
         shadow[1].setLayoutParams(frameLayoutParams);
 
         if (isChannel || linkToCopy[0] != null) {
@@ -1388,19 +1359,19 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 linkTextView = new SimpleTextView(context);
                 linkTextView.setTextSize(15);
-                linkTextView.setTextColor(getThemedColor(Theme.key_share_linkText));
+                ThemeBind.textColor(linkTextView, Theme.key_share_linkText, resourcesProvider);
                 linkTextView.setEllipsizeByGradient(true);
                 updateLinkTextView();
                 linkContainer.addView(linkTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 20, 1, Gravity.FILL_HORIZONTAL | Gravity.CENTER_VERTICAL, 16, 0, 16, 0));
 
                 linkCopyButton = new TextView(context);
                 linkCopyButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                linkCopyButton.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+                ThemeBind.textColor(linkCopyButton, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
                 linkCopyButton.setText(LocaleController.getString(R.string.Copy).toUpperCase());
                 linkCopyButton.setPadding(dp(9), 0, dp(9), 0);
                 linkCopyButton.setTypeface(AndroidUtilities.bold());
                 linkCopyButton.setGravity(Gravity.CENTER);
-                linkCopyButton.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 4, 4));
+                ThemeBind.selectorBackground(linkCopyButton, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 4, 4), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
                 linkContainer.addView(linkCopyButton, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 28, 0, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 7, 0));
                 linkCopyButton.setOnClickListener(v -> {
                     if (selectedDialogs.size() == 0 && (isChannel || linkToCopy[0] != null)) {
@@ -1421,7 +1392,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 int rightMargin = 11;
                 if (sendingMessageObjects != null && sendingMessageObjects.size() > 0 && sendingMessageObjects.get(0).messageOwner != null && sendingMessageObjects.get(0).messageOwner.forwards > 0) {
                     final MessageObject messageObject = sendingMessageObjects.get(0);
-                    final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
+                    final TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
                     if (ChatObject.hasAdminRights(chat) && !messageObject.isForwarded()) {
                         sharesLayout = new LinearLayout(context);
                         sharesLayout.setOrientation(LinearLayout.HORIZONTAL);
@@ -1433,17 +1404,17 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                             fragment2.presentFragment(new MessageStatisticActivity(messageObject));
                         });
                         sharesLayout.setPadding(dp(8), dp(4), dp(8), dp(4));
-                        sharesLayout.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 6, 6));
+                        ThemeBind.selectorBackground(sharesLayout, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 6, 6), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
                         ScaleStateListAnimator.apply(sharesLayout);
 
                         final ImageView imageView = new ImageView(context);
                         imageView.setImageResource(R.drawable.mini_stats_shares);
                         imageView.setScaleType(ImageView.ScaleType.CENTER);
-                        imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_share_icon), PorterDuff.Mode.SRC_IN));
+                        ThemeBind.colorFilter(imageView, Theme.key_share_icon, resourcesProvider, PorterDuff.Mode.SRC_IN);
                         sharesLayout.addView(imageView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, Gravity.CENTER_VERTICAL));
 
                         final TextView textView = new TextView(context);
-                        textView.setTextColor(getThemedColor(Theme.key_share_icon));
+                        ThemeBind.textColor(textView, Theme.key_share_icon, resourcesProvider);
                         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
                         textView.setGravity(Gravity.CENTER);
                         textView.setText(LocaleController.formatNumber(messageObject.messageOwner.forwards, ','));
@@ -1463,8 +1434,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 pickerBottom.addView(pickerBottomLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, -2, 0, -2, 0));
 
                 TextView pickerTextView = new TextView(context);
-                pickerTextView.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), 2, dp(22)));
-                pickerTextView.setTextColor(getThemedColor(darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2));
+                // ripple within the rounded glass pill of pickerBottomLayout (40dp high inside its 9dp padding)
+                ThemeBind.selectorBackground(pickerTextView, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 20, 20), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
+                ThemeBind.textColor(pickerTextView, darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2, resourcesProvider);
                 pickerTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                 pickerTextView.setPadding(dp(18), 0, dp(18), 0);
                 pickerTextView.setTypeface(AndroidUtilities.bold());
@@ -1491,13 +1463,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                 if (sendingMessageObjects != null && sendingMessageObjects.size() > 0 && sendingMessageObjects.get(0).messageOwner != null && sendingMessageObjects.get(0).messageOwner.forwards > 0) {
                     final MessageObject messageObject = sendingMessageObjects.get(0);
-                    final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
+                    final TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
                     if (ChatObject.hasAdminRights(chat) && !messageObject.isForwarded()) {
                         sharesCountLayout = new LinearLayout(context);
                         sharesCountLayout.setOrientation(LinearLayout.HORIZONTAL);
                         sharesCountLayout.setGravity(Gravity.CENTER_VERTICAL);
-                        sharesCountLayout.setBackground(Theme.createSelectorDrawable(getThemedColor(darkTheme ? Theme.key_voipgroup_listSelector : Theme.key_listSelector), 2, dp(22)));
-                        pickerBottomLayout.addView(sharesCountLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 48, Gravity.RIGHT | Gravity.BOTTOM, 6, 0, -6, 0));
+                        ThemeBind.selectorBackground(sharesCountLayout, Theme.createRadSelectorDrawable(getThemedColor(darkTheme ? Theme.key_voipgroup_listSelector : Theme.key_listSelector), 20, 20), null, ThemeBind.of(darkTheme ? Theme.key_voipgroup_listSelector : Theme.key_listSelector), resourcesProvider);
+                        pickerBottomLayout.addView(sharesCountLayout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL));
                         sharesCountLayout.setOnClickListener(v -> {
                             BaseFragment fragment2 = parentFragment;
                             if (fragment2 == null) fragment2 = LaunchActivity.getSafeLastFragment();
@@ -1508,13 +1480,13 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
                         ImageView imageView = new ImageView(context);
                         imageView.setImageResource(R.drawable.share_arrow);
-                        imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2), PorterDuff.Mode.MULTIPLY));
+                        ThemeBind.colorFilter(imageView, darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2, resourcesProvider, PorterDuff.Mode.MULTIPLY);
                         sharesCountLayout.addView(imageView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL, 20, 0, 0, 0));
 
                         TextView textView = new TextView(context);
                         textView.setText(String.format("%d", messageObject.messageOwner.forwards));
                         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                        textView.setTextColor(getThemedColor(darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2));
+                        ThemeBind.textColor(textView, darkTheme ? Theme.key_voipgroup_listeningText : Theme.key_dialogTextBlue2, resourcesProvider);
                         textView.setGravity(Gravity.CENTER_VERTICAL);
                         textView.setTypeface(AndroidUtilities.bold());
                         sharesCountLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER_VERTICAL, 8, 0, 20, 0));
@@ -1584,7 +1556,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         containerView.addView(frameLayout2, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM, -2, 0, -2, 0));
         frameLayout2.setOnTouchListener((v, event) -> true);
 
-        AndroidUtilities.setLightNavigationBar(container, AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_dialogBackground)) > .721f);
+        AndroidUtilities.setLightNavigationBar(container, themedLightNavigationBar = AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_dialogBackground)) > .721f);
 
         commentTextView = new EditTextEmoji(context, sizeNotifierFrameLayout, null, EditTextEmoji.STYLE_DIALOG, true, resourcesProvider) {
 
@@ -1775,7 +1747,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             timestampLayout.setPadding(dp(12), dp(4), dp(12), dp(4));
             timestampLayout.setClipToPadding(false);
             timestampLayout.setOrientation(LinearLayout.HORIZONTAL);
-            timestampLayout.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 6, 6));
+            ThemeBind.selectorBackground(timestampLayout, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector), 6, 6), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
             timestampCheckbox = new CheckBox2(context, 24, resourcesProvider);
             timestampCheckbox.setColor(Theme.key_radioBackgroundChecked, Theme.key_checkboxDisabled, Theme.key_checkboxCheck);
             timestampCheckbox.setDrawUnchecked(true);
@@ -1783,7 +1755,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             timestampCheckbox.setDrawBackgroundAsArc(10);
             timestampLayout.addView(timestampCheckbox, LayoutHelper.createLinear(26, 26, Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
             timestampTextView = new TextView(context);
-            timestampTextView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+            ThemeBind.textColor(timestampTextView, Theme.key_dialogTextBlack, resourcesProvider);
             timestampTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             timestampTextView.setText(LocaleController.formatString(R.string.VideoShareAddTimestamp, AndroidUtilities.formatShortDuration(video_timestamp)));
             timestampLayout.addView(timestampTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 9, 0, 0, 0));
@@ -1796,7 +1768,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
             if (pickerBottom == null) {
                 View shadow = new View(context);
-                shadow.setBackgroundColor(getThemedColor(Theme.key_divider));
+                ThemeBind.backgroundColor(shadow, Theme.key_divider, resourcesProvider);
                 timestampFrameLayout.addView(shadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, darkTheme ? 0.66f : 1.0f / AndroidUtilities.density, Gravity.FILL_HORIZONTAL | Gravity.TOP));
             }
 
@@ -1847,7 +1819,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         DialogsActivity.loadDialogs(AccountInstance.getInstance(currentAccount));
         if (listAdapter.dialogs.isEmpty()) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.dialogsNeedReload);
         }
 
         DialogsSearchAdapter.loadRecentSearch(currentAccount, 0, new DialogsSearchAdapter.OnRecentSearchLoaded() {
@@ -1856,7 +1828,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 if (arrayList != null) {
                     for (int i = 0; i < arrayList.size(); ++i) {
                         DialogsSearchAdapter.RecentSearchObject recentSearchObject = arrayList.get(i);
-                        if (recentSearchObject.object instanceof TLRPC.Chat && !ChatObject.canWriteToChat((TLRPC.Chat) recentSearchObject.object)) {
+                        if (recentSearchObject.object instanceof TLGen_Chat && !ChatObject.canWriteToChat((TLGen_Chat) recentSearchObject.object)) {
                             arrayList.remove(i);
                             i--;
                         }
@@ -1866,10 +1838,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 recentSearchObjectsById = hashMap;
                 for (int a = 0; a < recentSearchObjects.size(); a++) {
                     DialogsSearchAdapter.RecentSearchObject recentSearchObject = recentSearchObjects.get(a);
-                    if (recentSearchObject.object instanceof TLRPC.User) {
-                        MessagesController.getInstance(currentAccount).putUser((TLRPC.User) recentSearchObject.object, true);
-                    } else if (recentSearchObject.object instanceof TLRPC.Chat) {
-                        MessagesController.getInstance(currentAccount).putChat((TLRPC.Chat) recentSearchObject.object, true);
+                    if (recentSearchObject.object instanceof TLGen_User) {
+                        MessagesController.getInstance(currentAccount).putUser((TLGen_User) recentSearchObject.object, true);
+                    } else if (recentSearchObject.object instanceof TLGen_Chat) {
+                        MessagesController.getInstance(currentAccount).putChat((TLGen_Chat) recentSearchObject.object, true);
                     } else if (recentSearchObject.object instanceof TLRPC.EncryptedChat) {
                         MessagesController.getInstance(currentAccount).putEncryptedChat((TLRPC.EncryptedChat) recentSearchObject.object, true);
                     }
@@ -1878,6 +1850,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
         });
         MediaDataController.getInstance(currentAccount).loadHints(true);
+
+        glassEngine.setRoot(containerView);
+        glassEngine.setGlassInvalidationListener(this::invalidateBlurCaptures);
 
         AndroidUtilities.updateViewVisibilityAnimated(gridView, true, 1f, false);
         AndroidUtilities.updateViewVisibilityAnimated(searchGridView, false, 1f, false);
@@ -1939,7 +1914,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     private int shiftDp = 4;
-    private void selectDialog(View cell, TLRPC.Dialog dialog) {
+    private void selectDialog(View cell, TLGen_Dialog dialog) {
         if (dialog instanceof ShareDialogsAdapter.MyStoryDialog) {
             onShareStory(cell);
             return;
@@ -1953,7 +1928,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
 
         if (DialogObject.isChatDialog(dialog.id)) {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
             if (ChatObject.isChannel(chat) && !chat.megagroup && (!ChatObject.isCanWriteToChannel(-dialog.id, currentAccount) || hasPoll == 2 || hasPoll == 3)) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(parentActivity);
                 builder.setTitle(LocaleController.getString(R.string.SendMessageTitle));
@@ -2002,8 +1977,8 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
             updateSelectedCount(1);
         } else {
-            TLRPC.User fUser = MessagesController.getInstance(currentAccount).getUser(dialog.id);
-            TLRPC.Chat fChat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
+            TLGen_User fUser = MessagesController.getInstance(currentAccount).getUser(dialog.id);
+            TLGen_Chat fChat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
             if (isBotForumWithNotEmptyTopics(fUser) || DialogObject.isChatDialog(dialog.id) && (ChatObject.isForum(fChat) || ChatObject.isMonoForum(fChat) && ChatObject.canManageMonoForum(currentAccount, fChat))) {
                 selectedTopicDialog = dialog;
                 topicsLayoutManager.scrollToPositionWithOffset(0, scrollOffsetY - topicsGridView.getPaddingTop());
@@ -2098,7 +2073,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             updateSelectedCount(2);
             long selfUserId = UserConfig.getInstance(currentAccount).clientUserId;
             if (searchIsVisible) {
-                TLRPC.Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
+                TLGen_Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
                 if (existingDialog == null) {
                     listAdapter.dialogsMap.put(dialog.id, dialog);
                     listAdapter.dialogs.add(listAdapter.dialogs.isEmpty() ? 0 : 1, dialog);
@@ -2118,7 +2093,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
     }
 
-    private boolean isBotForumWithNotEmptyTopics(TLRPC.User user) {
+    private boolean isBotForumWithNotEmptyTopics(TLGen_User user) {
         if (!UserObject.isBotForum(user)) {
             return false;
         }
@@ -2135,7 +2110,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         if (selectedTopicDialog == null) {
             return;
         }
-        TLRPC.Dialog dialog = selectedTopicDialog;
+        TLGen_Dialog dialog = selectedTopicDialog;
         selectedTopicDialog = null;
 
         View cell = null;
@@ -2255,7 +2230,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         if (sendingMessageObjects != null) {
             ActionBarPopupWindow.ActionBarPopupWindowLayout sendPopupLayout1 = new ActionBarPopupWindow.ActionBarPopupWindowLayout(parentActivity, resourcesProvider);
             if (darkTheme) {
-                sendPopupLayout1.setBackgroundColor(getThemedColor(Theme.key_voipgroup_inviteMembersBackground));
+                ThemeBind.backgroundColor(sendPopupLayout1, Theme.key_voipgroup_inviteMembersBackground, resourcesProvider);
             }
             sendPopupLayout1.setAnimationEnabled(false);
             sendPopupLayout1.setOnTouchListener(new View.OnTouchListener() {
@@ -2304,14 +2279,14 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 showSendersNameView.setChecked(showSendersName = false);
                 hideSendersNameView.setChecked(!showSendersName);
             });
-            sendPopupLayout1.setupRadialSelectors(getThemedColor(Theme.key_dialogButtonSelector));
+            setupThemedRadialSelectors(sendPopupLayout1, Theme.key_dialogButtonSelector, resourcesProvider);
 
             layout.addView(sendPopupLayout1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, -8));
         }
 
         ActionBarPopupWindow.ActionBarPopupWindowLayout sendPopupLayout2 = new ActionBarPopupWindow.ActionBarPopupWindowLayout(parentActivity, resourcesProvider);
         if (darkTheme) {
-            sendPopupLayout2.setBackgroundColor(Theme.getColor(Theme.key_voipgroup_inviteMembersBackground));
+            ThemeBind.backgroundColor(sendPopupLayout2, Theme.key_voipgroup_inviteMembersBackground);
         }
         sendPopupLayout2.setAnimationEnabled(false);
         sendPopupLayout2.setOnTouchListener(new View.OnTouchListener() {
@@ -2365,7 +2340,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             }
             sendInternal(true);
         });
-        sendPopupLayout2.setupRadialSelectors(getThemedColor(Theme.key_dialogButtonSelector));
+        setupThemedRadialSelectors(sendPopupLayout2, Theme.key_dialogButtonSelector, resourcesProvider);
 
         layout.addView(sendPopupLayout2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -2517,7 +2492,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     }
                 }
                 for (long key : removeKeys) {
-                    TLRPC.Dialog dialog = selectedDialogs.get(key);
+                    TLGen_Dialog dialog = selectedDialogs.get(key);
                     selectedDialogs.remove(key);
                     if (dialog != null) {
                         selectedDialogTopics.remove(dialog);
@@ -2593,11 +2568,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         });
     }
 
-    protected void onSend(LongSparseArray<TLRPC.Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
+    protected void onSend(LongSparseArray<TLGen_Dialog> dids, int count, TLRPC.TL_forumTopic topic, boolean showToast) {
 
     }
 
-    protected boolean doSend(LongSparseArray<TLRPC.Dialog> dids, TLRPC.TL_forumTopic topic) {
+    protected boolean doSend(LongSparseArray<TLGen_Dialog> dids, TLRPC.TL_forumTopic topic) {
         return false;
     }
 
@@ -2894,14 +2869,14 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
     private class ShareDialogsAdapter extends RecyclerListView.SelectionAdapter {
 
-        private class MyStoryDialog extends TLRPC.Dialog {
+        private class MyStoryDialog extends TLGen_Dialog {
             { id = Long.MAX_VALUE; }
         }
 
         private Context context;
         private int currentCount;
-        private ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>();
-        private LongSparseArray<TLRPC.Dialog> dialogsMap = new LongSparseArray<>();
+        private ArrayList<TLGen_Dialog> dialogs = new ArrayList<>();
+        private LongSparseArray<TLGen_Dialog> dialogsMap = new LongSparseArray<>();
 
         public ShareDialogsAdapter(Context context) {
             this.context = context;
@@ -2918,15 +2893,15 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 dialogsMap.put(d.id, d);
             }
             if (!MessagesController.getInstance(currentAccount).dialogsForward.isEmpty()) {
-                TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogsForward.get(0);
+                TLGen_Dialog dialog = MessagesController.getInstance(currentAccount).dialogsForward.get(0);
                 dialogs.add(dialog);
                 dialogsMap.put(dialog.id, dialog);
             }
-            ArrayList<TLRPC.Dialog> archivedDialogs = new ArrayList<>();
-            ArrayList<TLRPC.Dialog> allDialogs = MessagesController.getInstance(currentAccount).getAllDialogs();
+            ArrayList<TLGen_Dialog> archivedDialogs = new ArrayList<>();
+            ArrayList<TLGen_Dialog> allDialogs = MessagesController.getInstance(currentAccount).getAllDialogs();
             for (int a = 0; a < allDialogs.size(); a++) {
-                TLRPC.Dialog dialog = allDialogs.get(a);
-                if (!(dialog instanceof TLRPC.TL_dialog)) {
+                TLGen_Dialog dialog = allDialogs.get(a);
+                if (!(dialog instanceof TLGen_Dialog_dialog)) {
                     continue;
                 }
                 if (dialog.id == selfUserId) {
@@ -2941,7 +2916,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         }
                         dialogsMap.put(dialog.id, dialog);
                     } else {
-                        TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
+                        TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialog.id);
                         if (!(chat == null || ChatObject.isNotInChat(chat) || chat.gigagroup && !ChatObject.hasAdminRights(chat) || ChatObject.isChannel(chat) && !chat.creator && (chat.admin_rights == null || !chat.admin_rights.post_messages) && !chat.megagroup)) {
                             if (dialog.folder_id == 1) {
                                 archivedDialogs.add(dialog);
@@ -2957,7 +2932,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             if (parentFragment != null) {
                 switch (parentFragment.shareAlertDebugMode) {
                     case ChatActivity.DEBUG_SHARE_ALERT_MODE_LESS:
-                        List<TLRPC.Dialog> sublist = new ArrayList<>(dialogs.subList(0, Math.min(4, dialogs.size())));
+                        List<TLGen_Dialog> sublist = new ArrayList<>(dialogs.subList(0, Math.min(4, dialogs.size())));
                         dialogs.clear();
                         dialogs.addAll(sublist);
                         break;
@@ -2980,7 +2955,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             return count;
         }
 
-        public TLRPC.Dialog getItem(int position) {
+        public TLGen_Dialog getItem(int position) {
             position--;
             if (position < 0 || position >= dialogs.size()) {
                 return null;
@@ -3027,7 +3002,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             if (holder.getItemViewType() == 0) {
                 ShareDialogCell cell = (ShareDialogCell) holder.itemView;
-                TLRPC.Dialog dialog = getItem(position);
+                TLGen_Dialog dialog = getItem(position);
                 if (dialog == null) return;
 
                 cell.setTopic(selectedDialogTopics.get(dialog), MessagesController.getInstance(currentAccount).isMonoForum(dialog.id), false);
@@ -3117,7 +3092,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     }
 
     public static class DialogSearchResult {
-        public TLRPC.Dialog dialog = new TLRPC.TL_dialog();
+        public TLGen_Dialog dialog = new TLGen_Dialog_dialog();
         public TLObject object;
         public int date;
         public CharSequence name;
@@ -3155,7 +3130,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             searchAdapterHelper = new SearchAdapterHelper(false) {
                 @Override
                 protected boolean filter(TLObject obj) {
-                    return !(obj instanceof TLRPC.Chat) || ChatObject.canWriteToChat((TLRPC.Chat) obj);
+                    return !(obj instanceof TLGen_Chat) || ChatObject.canWriteToChat((TLGen_Chat) obj);
                 }
             };
             searchAdapterHelper.setDelegate(new SearchAdapterHelper.SearchAdapterHelperDelegate() {
@@ -3249,7 +3224,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                                 if (found != 0) {
                                     NativeByteBuffer data = cursor.byteBufferValue(0);
                                     if (data != null) {
-                                        TLRPC.User user = TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
+                                        TLGen_User user = TLGen_User.TLdeserialize(data, data.readInt32(false), false);
                                         data.reuse();
                                         DialogSearchResult dialogSearchResult = dialogsResult.get(user.id);
                                         if (user.status != null) {
@@ -3284,7 +3259,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                                 if (name.startsWith(q) || name.contains(" " + q) || tName != null && (tName.startsWith(q) || tName.contains(" " + q))) {
                                     NativeByteBuffer data = cursor.byteBufferValue(0);
                                     if (data != null) {
-                                        TLRPC.Chat chat = TLRPC.Chat.TLdeserialize(data, data.readInt32(false), false);
+                                        TLGen_Chat chat = TLGen_Chat.TLdeserialize(data, data.readInt32(false), false);
                                         data.reuse();
                                         if (!(chat == null || ChatObject.isNotInChat(chat) || ChatObject.isChannel(chat) && !chat.creator && (chat.admin_rights == null || !chat.admin_rights.post_messages) && !chat.megagroup)) {
                                             DialogSearchResult dialogSearchResult = dialogsResult.get(-chat.id);
@@ -3309,7 +3284,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         }
                     }
 
-                    cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized("SELECT u.data, u.status, u.name, u.uid FROM users as u INNER JOIN contacts as c ON u.uid = c.uid");
+                    cursor = MessagesStorage.getInstance(currentAccount).getDatabase().queryFinalized("SELECT u.data, u.status, u.name, u.uid FROM contacts as c CROSS JOIN users as u ON u.uid = c.uid");
                     while (cursor.next()) {
                         long uid = cursor.longValue(3);
                         if (dialogsResult.indexOfKey(uid) >= 0) {
@@ -3335,7 +3310,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                             if (found != 0) {
                                 NativeByteBuffer data = cursor.byteBufferValue(0);
                                 if (data != null) {
-                                    TLRPC.User user = TLRPC.User.TLdeserialize(data, data.readInt32(false), false);
+                                    TLGen_User user = TLGen_User.TLdeserialize(data, data.readInt32(false), false);
                                     data.reuse();
                                     DialogSearchResult dialogSearchResult = new DialogSearchResult();
                                     if (user.status != null) {
@@ -3391,11 +3366,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 }
                 for (int a = 0; a < result.size(); a++) {
                     DialogSearchResult obj = (DialogSearchResult) result.get(a);
-                    if (obj.object instanceof TLRPC.User) {
-                        TLRPC.User user = (TLRPC.User) obj.object;
+                    if (obj.object instanceof TLGen_User) {
+                        TLGen_User user = (TLGen_User) obj.object;
                         MessagesController.getInstance(currentAccount).putUser(user, true);
-                    } else if (obj.object instanceof TLRPC.Chat) {
-                        TLRPC.Chat chat = (TLRPC.Chat) obj.object;
+                    } else if (obj.object instanceof TLGen_Chat) {
+                        TLGen_Chat chat = (TLGen_Chat) obj.object;
                         MessagesController.getInstance(currentAccount).putChat(chat, true);
                     }
                 }
@@ -3495,7 +3470,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             return lastItemCont = itemsCount;
         }
 
-        public TLRPC.Dialog getItem(int position) {
+        public TLGen_Dialog getItem(int position) {
             if (position >= recentDialogsStartRow && recentDialogsStartRow >= 0) {
                 int index = position - recentDialogsStartRow;
                 if (index < 0 || index >= recentSearchObjects.size()) {
@@ -3503,11 +3478,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 }
                 DialogsSearchAdapter.RecentSearchObject recentSearchObject = recentSearchObjects.get(index);
                 TLObject object = recentSearchObject.object;
-                TLRPC.Dialog dialog = new TLRPC.TL_dialog();
-                if (object instanceof TLRPC.User) {
-                    dialog.id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    dialog.id = -((TLRPC.Chat) object).id;
+                TLGen_Dialog dialog = new TLGen_Dialog_dialog();
+                if (object instanceof TLGen_User) {
+                    dialog.id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    dialog.id = -((TLGen_Chat) object).id;
                 } else {
                     return null;
                 }
@@ -3525,11 +3500,11 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             ArrayList<TLObject> arrayList = searchAdapterHelper.getLocalServerSearch();
             if (position < arrayList.size()) {
                 TLObject object = arrayList.get(position);
-                TLRPC.Dialog dialog = new TLRPC.TL_dialog();
-                if (object instanceof TLRPC.User) {
-                    dialog.id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    dialog.id = -((TLRPC.Chat) object).id;
+                TLGen_Dialog dialog = new TLGen_Dialog_dialog();
+                if (object instanceof TLGen_User) {
+                    dialog.id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    dialog.id = -((TLGen_Chat) object).id;
                 } else {
                     return null;
                 }
@@ -3595,9 +3570,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                                 cell.setColors(Theme.key_voipgroup_nameText, Theme.key_voipgroup_inviteMembersBackground);
                             }
 
-                            TLRPC.TL_topPeer peer = MediaDataController.getInstance(currentAccount).hints.get(position);
-                            TLRPC.Chat chat = null;
-                            TLRPC.User user = null;
+                            TLGen_TopPeer peer = MediaDataController.getInstance(currentAccount).hints.get(position);
+                            TLGen_Chat chat = null;
+                            TLGen_User user = null;
                             long did = 0;
                             if (peer.peer.user_id != 0) {
                                 did = peer.peer.user_id;
@@ -3623,10 +3598,10 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     });
                     horizontalListView.setOnItemClickListener((view1, position) -> {
                         HintDialogCell cell = (HintDialogCell) view1;
-                        TLRPC.TL_topPeer peer = MediaDataController.getInstance(currentAccount).hints.get(position);
-                        TLRPC.Dialog dialog = new TLRPC.TL_dialog();
-                        TLRPC.Chat chat = null;
-                        TLRPC.User user = null;
+                        TLGen_TopPeer peer = MediaDataController.getInstance(currentAccount).hints.get(position);
+                        TLGen_Dialog dialog = new TLGen_Dialog_dialog();
+                        TLGen_Chat chat = null;
+                        TLGen_User user = null;
                         long did = 0;
                         if (peer.peer.user_id != 0) {
                             did = peer.peer.user_id;
@@ -3649,7 +3624,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                 case 3: {
                     GraySectionCell graySectionCell = new GraySectionCell(context, resourcesProvider);
                     graySectionCell.setTextColor(Theme.key_graySectionText);
-                    graySectionCell.setBackgroundColor(getThemedColor(Theme.key_graySection));
+                    ThemeBind.backgroundColor(graySectionCell, Theme.key_graySection, ShareAlert.this.resourcesProvider);
                     graySectionCell.setText(LocaleController.getString(R.string.Recent));
                     view = graySectionCell;
                     break;
@@ -3682,18 +3657,18 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                         int p = position - recentDialogsStartRow;
                         DialogsSearchAdapter.RecentSearchObject recentSearchObject = recentSearchObjects.get(p);
                         object = recentSearchObject.object;
-                        if (object instanceof TLRPC.User) {
-                            TLRPC.User user = (TLRPC.User) object;
+                        if (object instanceof TLGen_User) {
+                            TLGen_User user = (TLGen_User) object;
                             id = user.id;
                             name = ContactsController.formatName(user.first_name, user.last_name);
-                        } else if (object instanceof TLRPC.Chat) {
-                            TLRPC.Chat chat = (TLRPC.Chat) object;
+                        } else if (object instanceof TLGen_Chat) {
+                            TLGen_Chat chat = (TLGen_Chat) object;
                             id = -chat.id;
                             name = chat.title;
                         } else if (object instanceof TLRPC.TL_encryptedChat) {
                             TLRPC.TL_encryptedChat chat = (TLRPC.TL_encryptedChat) object;
                             ec = chat;
-                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(chat.user_id);
+                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(chat.user_id);
                             if (user != null) {
                                 id = user.id;
                                 name = ContactsController.formatName(user.first_name, user.last_name);
@@ -3726,12 +3701,12 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
                     position -= searchResult.size();
                     ArrayList<TLObject> arrayList = searchAdapterHelper.getLocalServerSearch();
                     object = arrayList.get(position);
-                    if (object instanceof TLRPC.User) {
-                        TLRPC.User user = (TLRPC.User) object;
+                    if (object instanceof TLGen_User) {
+                        TLGen_User user = (TLGen_User) object;
                         id = user.id;
                         name = ContactsController.formatName(user.first_name, user.last_name);
                     } else {
-                        TLRPC.Chat chat = (TLRPC.Chat) object;
+                        TLGen_Chat chat = (TLGen_Chat) object;
                         id = -chat.id;
                         name = chat.title;
                     }
@@ -3883,10 +3858,7 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
             bottomMargin += dp(48);
         }
         if (pickerBottom != null) {
-            pickerBottom.setTranslationY(-bottomMargin);
-            if (sharesCountLayout != null) {
-                sharesCountLayout.setTranslationY(-bottomMargin);
-            }
+            pickerBottom.setTranslationY(-bottomMargin); // sharesCountLayout is inside it
         }
         frameLayout2.setTranslationY(-bottomMargin);
         writeButtonContainer.setTranslationY(-bottomMargin);
@@ -3899,14 +3871,14 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
 
         long dialogId = selectedTopicDialog.id;
         final boolean mono = MessagesController.getInstance(currentAccount).isMonoForum(dialogId);
-        TLRPC.Dialog dialog = selectedTopicDialog;
+        TLGen_Dialog dialog = selectedTopicDialog;
 
         selectedDialogs.put(dialogId, dialog);
         selectedDialogTopics.put(dialog, topic);
         updateSelectedCount(2);
 
         if (searchIsVisible || searchWasVisibleBeforeTopics) {
-            TLRPC.Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
+            TLGen_Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
             if (existingDialog == null) {
                 listAdapter.dialogsMap.put(dialog.id, dialog);
                 listAdapter.dialogs.add(listAdapter.dialogs.isEmpty() ? 0 : 1, dialog);
@@ -3937,14 +3909,14 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
         }
 
         long dialogId = selectedTopicDialog.id;
-        TLRPC.Dialog dialog = selectedTopicDialog;
+        TLGen_Dialog dialog = selectedTopicDialog;
 
         selectedDialogs.put(dialogId, dialog);
         selectedDialogTopics.remove(dialog);
         updateSelectedCount(2);
 
         if (searchIsVisible || searchWasVisibleBeforeTopics) {
-            TLRPC.Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
+            TLGen_Dialog existingDialog = listAdapter.dialogsMap.get(dialog.id);
             if (existingDialog == null) {
                 listAdapter.dialogsMap.put(dialog.id, dialog);
                 listAdapter.dialogs.add(listAdapter.dialogs.isEmpty() ? 0 : 1, dialog);
@@ -3970,9 +3942,9 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     /* Blur */
 
     private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlassFrosted;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlass;
-    private final @NonNull BlurredBackgroundSourceColor iBlur3SourceColor;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlassFrosted;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlass;
+    private final @NonNull GlassSourceColor iBlur3SourceColor;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryLiquidGlass;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryFrostedLiquidGlass;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryFade;
@@ -3982,20 +3954,47 @@ public class ShareAlert extends BottomSheet implements NotificationCenter.Notifi
     private BlurredBackgroundWithFadeDrawable fadeDrawable;
     private BlurredBackgroundDrawable captionContainerBg;
 
-    private final ArrayList<RectF> iBlur3Positions = new ArrayList<>();
-    private final RectF iBlur3PositionMainTabs = new RectF(); {
-        iBlur3Positions.add(iBlur3PositionMainTabs);
-    }
-
-    private void blur3_InvalidateBlur() {
+    private void invalidateBlurCaptures(int flags) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || scrollableViewNoiseSuppressor == null) {
             return;
         }
 
-        iBlur3PositionMainTabs.set(0, 0, containerView.getMeasuredWidth(), containerView.getMeasuredHeight());
-        iBlur3PositionMainTabs.inset(0, LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS) ? 0 : -dp(48));
+        if (BitwiseUtils.hasFlag(flags, GlassEngine.FLAG_INVALIDATED_POSITIONS)) {
+            GlassPositionsArray glassPositionsArray = glassEngine.getAllVisibleDrawablesWithDisplayListPositionsMerged();
+            scrollableViewNoiseSuppressor.setupRenderNodes(glassPositionsArray);
+        }
 
-        scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, 1);
-        scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, containerView.getMeasuredWidth(), containerView.getMeasuredHeight());
+        scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, containerView.getWidth(), containerView.getHeight());
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            if (iBlur3SourceColor != null) {
+                iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            }
+            if (container != null) {
+                final boolean lightNavigationBar = AndroidUtilities.computePerceivedBrightness(getThemedColor(Theme.key_dialogBackground)) > .721f;
+                if (lightNavigationBar != themedLightNavigationBar) {
+                    themedLightNavigationBar = lightNavigationBar;
+                    AndroidUtilities.setLightNavigationBar(container, lightNavigationBar);
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private boolean themedLightNavigationBar;
+
+    /** {@code layout.setupRadialSelectors(color(key))}, following theme changes */
+    private static void setupThemedRadialSelectors(ActionBarPopupWindow.ActionBarPopupWindowLayout layout, int key, Theme.ResourcesProvider resourcesProvider) {
+        final int color = Theme.getColor(key, resourcesProvider);
+        final int count = layout.getItemsCount();
+        for (int a = 0; a < count; a++) {
+            final View child = layout.getItemAt(a);
+            ThemeBind.selectorBackground(child, Theme.createRadSelectorDrawable(color, a == 0 ? 6 : 0, a == count - 1 ? 6 : 0), null, ThemeBind.of(key), resourcesProvider);
+        }
     }
 }

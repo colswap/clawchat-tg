@@ -67,11 +67,13 @@ import androidx.core.graphics.drawable.IconCompat;
 import com.google.common.collect.Lists;
 
 import org.telegram.messenger.support.LongSparseIntArray;
+import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.messenger.utils.tlutils.TlUtils;
 import org.telegram.messenger.voip.VoIPGroupNotification;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.BubbleActivity;
 import org.telegram.ui.Components.AvatarDrawable;
@@ -80,6 +82,8 @@ import org.telegram.ui.Components.spoilers.SpoilerEffect;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PopupNotificationActivity;
 import org.telegram.ui.Stories.recorder.StoryEntry;
+import org.telegram.ui.Wallet.GramWallet;
+import org.telegram.ui.Wallet.CurrenciesController;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -102,7 +106,7 @@ public class NotificationsController extends BaseController implements Notificat
     public static final String EXTRA_VOICE_REPLY = "extra_voice_reply";
     public static String OTHER_NOTIFICATIONS_CHANNEL = null;
 
-    private static final DispatchQueue notificationsQueue = new DispatchQueue("notificationsQueue");
+    private static final DispatchQueue2 notificationsQueue = new DispatchQueue2("notificationsQueue");
     private final ArrayList<MessageObject> pushMessages = new ArrayList<>();
     private final ArrayList<MessageObject> delayedPushMessages = new ArrayList<>();
     private final LongSparseArray<SparseArray<MessageObject>> pushMessagesDict = new LongSparseArray<>();
@@ -279,8 +283,17 @@ public class NotificationsController extends BaseController implements Notificat
             OTHER_NOTIFICATIONS_CHANNEL = "Other" + Utilities.random.nextLong();
             preferences.edit().putString("OtherKey", OTHER_NOTIFICATIONS_CHANNEL).commit();
         }
+        final String channelName = LocaleController.getString(R.string.InternalNotificationsSystemSetting);
+        if (notificationChannel != null && !TextUtils.equals(notificationChannel.getName(), channelName)) {
+            notificationChannel.setName(channelName);
+            try {
+                systemNotificationManager.createNotificationChannel(notificationChannel);
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
         if (notificationChannel == null) {
-            notificationChannel = new NotificationChannel(OTHER_NOTIFICATIONS_CHANNEL, "Internal notifications", NotificationManager.IMPORTANCE_DEFAULT);
+            notificationChannel = new NotificationChannel(OTHER_NOTIFICATIONS_CHANNEL, channelName, NotificationManager.IMPORTANCE_DEFAULT);
             notificationChannel.enableLights(false);
             notificationChannel.enableVibration(false);
             notificationChannel.setSound(null, null);
@@ -354,9 +367,9 @@ public class NotificationsController extends BaseController implements Notificat
             if (topicId == 0) {
                 NotificationsController.getInstance(currentAccount).removeNotificationsForDialog(did);
                 MessagesStorage.getInstance(currentAccount).setDialogFlags(did, flags);
-                TLRPC.Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(did);
+                TLGen_Dialog dialog = MessagesController.getInstance(currentAccount).dialogs_dict.get(did);
                 if (dialog != null) {
-                    dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+                    dialog.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
                     if (selectedTimeInSeconds != Integer.MAX_VALUE || defaultEnabled) {
                         dialog.notify_settings.mute_until = selectedTimeInSeconds;
                     }
@@ -366,11 +379,68 @@ public class NotificationsController extends BaseController implements Notificat
         }
     }
 
+    // Wallet requests are local notifications, never synthetic chat messages or stored FCM messages.
+    public void showTonConnectNotification(String dapp, long time) {
+        notificationsQueue.postRunnable(() -> {
+            if (!getUserConfig().isClientActivated()
+                    || !SharedConfig.showNotificationsForAllAccounts && currentAccount != UserConfig.selectedAccount) {
+                return;
+            }
+            try {
+                String channelId = "wallet_tonconnect_" + currentAccount;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    systemNotificationManager.createNotificationChannel(new NotificationChannel(
+                            channelId, "TON Connect", NotificationManager.IMPORTANCE_DEFAULT));
+                }
+                boolean hidePreview = AndroidUtilities.needShowPasscode() || SharedConfig.isWaitingForPasscodeEnter
+                        || !getAccountInstance().getNotificationsSettings().getBoolean("EnablePreviewAll", true);
+                String message = TextUtils.isEmpty(dapp) || hidePreview
+                        ? LocaleController.getString(R.string.NotificationWalletTonConnectRequest)
+                        : LocaleController.formatString(R.string.NotificationWalletTonConnectRequestDapp, dapp);
+                Intent intent = new Intent(ApplicationLoader.applicationContext, LaunchActivity.class);
+                intent.setAction(Intent.ACTION_VIEW);
+                intent.setData(Uri.parse("tg://resolve?domain=sendgrams"));
+                intent.putExtra("currentAccount", currentAccount);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent contentIntent = PendingIntent.getActivity(ApplicationLoader.applicationContext,
+                        currentAccount, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(ApplicationLoader.applicationContext, channelId)
+                        .setSmallIcon(R.drawable.notification)
+                        .setContentTitle(LocaleController.getString(R.string.AppName))
+                        .setContentText(message)
+                        .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+                        .setCategory(NotificationCompat.CATEGORY_EVENT)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setWhen(time)
+                        .setAutoCancel(true)
+                        .setContentIntent(contentIntent);
+                notificationManager.notify("wallet_tonconnect", currentAccount, builder.build());
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        });
+    }
+
+    private String getGramTransferNotification(MessageObject messageObject, String name) {
+        TLGen_MessageAction_messageActionGramTransfer action = (TLGen_MessageAction_messageActionGramTransfer) messageObject.messageOwner.action;
+        boolean unknown = UserObject.isService(messageObject.getDialogId());
+        if (unknown && !TextUtils.isEmpty(action.onramp_provider_name)) {
+            return LocaleController.formatString(R.string.NotificationGramTransferOnramp, GramWallet.formatGramsWithUnit(action.amount),
+                CurrenciesController.capitalizeFirstLetter(action.onramp_provider_name, java.util.Locale.getDefault()));
+        }
+        boolean comment = !action.comment_encrypted && !TextUtils.isEmpty(action.comment);
+        int stringId = unknown
+                ? (comment ? R.string.NotificationGramTransferUnknownComment : R.string.NotificationGramTransferUnknown)
+                : (comment ? R.string.NotificationGramTransferComment : R.string.NotificationGramTransfer);
+        return LocaleController.formatString(stringId, name, GramWallet.formatGramsWithUnit(action.amount), action.comment);
+    }
+
     public void cleanup() {
         popupMessages.clear();
         popupReplyMessages.clear();
         channelGroupsCreated = false;
         notificationsQueue.postRunnable(() -> {
+            notificationManager.cancel("wallet_tonconnect", currentAccount);
             openedDialogId = 0;
             openedTopicId = 0;
             total_unread_count = 0;
@@ -473,7 +543,7 @@ public class NotificationsController extends BaseController implements Notificat
             MessageObject messageObject = pushMessages.get(a);
             long dialog_id = messageObject.getDialogId();
             if (messageObject.isReactionPush ||
-                messageObject.messageOwner.mentioned && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage ||
+                messageObject.messageOwner.mentioned && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPinMessage ||
                 DialogObject.isEncryptedDialog(dialog_id) ||
                 messageObject.messageOwner.peer_id.channel_id != 0 && !messageObject.isSupergroup() ||
                 dialog_id == UserObject.VERIFY ||
@@ -492,7 +562,7 @@ public class NotificationsController extends BaseController implements Notificat
             for (int a = 0; a < pushMessages.size(); a++) {
                 MessageObject messageObject = pushMessages.get(a);
                 long dialog_id = messageObject.getDialogId();
-                if (messageObject.messageOwner.mentioned && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage ||
+                if (messageObject.messageOwner.mentioned && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPinMessage ||
                         DialogObject.isEncryptedDialog(dialog_id) || messageObject.messageOwner.peer_id.channel_id != 0 && !messageObject.isSupergroup()) {
                     continue;
                 }
@@ -545,7 +615,9 @@ public class NotificationsController extends BaseController implements Notificat
                             smartNotificationsDialogs.remove(dialogId);
                         }
                         if (!newCount.equals(currentCount)) {
-                            if (getMessagesController().isForum(dialogId)) {
+                            if (getMessagesController().isCommunity(dialogId)) {
+
+                            } else if (getMessagesController().isForum(dialogId)) {
                                 total_unread_count -= currentCount > 0 ? 1 : 0;
                                 total_unread_count += newCount > 0 ? 1 : 0;
                             } else {
@@ -642,7 +714,9 @@ public class NotificationsController extends BaseController implements Notificat
                     smartNotificationsDialogs.remove(dialogId);
                 }
                 if (!newCount.equals(currentCount)) {
-                    if (getMessagesController().isForum(dialogId)) {
+                    if (getMessagesController().isCommunity(dialogId)) {
+
+                    } else if (getMessagesController().isForum(dialogId)) {
                         total_unread_count -= currentCount > 0 ? 1 : 0;
                         total_unread_count += newCount > 0 ? 1 : 0;
                     } else {
@@ -959,8 +1033,8 @@ public class NotificationsController extends BaseController implements Notificat
             if (messageObjects != null) {
                 for (int j = 0; j < messageObjects.size(); ++j) {
                     final MessageObject messageObject = messageObjects.get(j);
-                    if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionConferenceCall) {
-                        final TLRPC.TL_messageActionConferenceCall action = (TLRPC.TL_messageActionConferenceCall) messageObject.messageOwner.action;
+                    if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
+                        final TLGen_MessageAction_messageActionConferenceCall action = (TLGen_MessageAction_messageActionConferenceCall) messageObject.messageOwner.action;
                         if (action.active || action.missed) {
                             VoIPGroupNotification.hide(ApplicationLoader.applicationContext, currentAccount, messageObject.getId());
                         }
@@ -1021,12 +1095,12 @@ public class NotificationsController extends BaseController implements Notificat
         if (messageObjects != null) {
             for (int i = 0; i < messageObjects.size(); ++i) {
                 final MessageObject messageObject = messageObjects.get(i);
-                if (messageObject != null && messageObject.messageOwner != null&& !messageObject.isOutOwner() && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionConferenceCall) {
-                    final TLRPC.TL_messageActionConferenceCall action = (TLRPC.TL_messageActionConferenceCall) messageObject.messageOwner.action;
+                if (messageObject != null && messageObject.messageOwner != null&& !messageObject.isOutOwner() && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
+                    final TLGen_MessageAction_messageActionConferenceCall action = (TLGen_MessageAction_messageActionConferenceCall) messageObject.messageOwner.action;
                     if (!action.active && !action.missed && (getConnectionsManager().getCurrentTime() - messageObject.messageOwner.date) < getMessagesController().callRingTimeout / 1000L) {
                         final HashSet<Long> ids = new HashSet<>();
                         ids.add(messageObject.getDialogId());
-                        for (final TLRPC.Peer peer : action.other_participants) {
+                        for (final TLGen_Peer peer : action.other_participants) {
                             ids.add(DialogObject.getPeerDialogId(peer));
                         }
                         final StringBuilder names = new StringBuilder();
@@ -1066,8 +1140,8 @@ public class NotificationsController extends BaseController implements Notificat
             for (int a = 0; a < messageObjects.size(); a++) {
                 MessageObject messageObject = messageObjects.get(a);
                 if (messageObject.messageOwner != null && (messageObject.isImportedForward() ||
-                        messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetMessagesTTL ||
-                        messageObject.messageOwner.silent && (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionContactSignUp || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined)) ||
+                        messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetMessagesTTL ||
+                        messageObject.messageOwner.silent && (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionContactSignUp || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined)) ||
                         MessageObject.isTopicActionMessage(messageObject)) {
                     if (BuildVars.LOGS_ENABLED) {
                         FileLog.d("skipped message because 1");
@@ -1122,7 +1196,7 @@ public class NotificationsController extends BaseController implements Notificat
                 if (messageObject.isFcmMessage()) {
                     isChannel = messageObject.localChannel;
                 } else if (DialogObject.isChatDialog(dialogId)) {
-                    TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+                    TLGen_Chat chat = getMessagesController().getChat(-dialogId);
                     isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
                 } else {
                     isChannel = false;
@@ -1186,7 +1260,7 @@ public class NotificationsController extends BaseController implements Notificat
                     continue;
                 }
                 if (messageObject.messageOwner.mentioned) {
-                    if (!allowPinned && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage) {
+                    if (!allowPinned && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPinMessage) {
                         if (BuildVars.LOGS_ENABLED) {
                             FileLog.d("skipped message because message is mention of pinned");
                         }
@@ -1318,7 +1392,9 @@ public class NotificationsController extends BaseController implements Notificat
                     canAddValue = canAddValue && !messageObject.isStoryPush;
 
                     if (canAddValue) {
-                        if (getMessagesController().isForum(dialog_id)) {
+                        if (getMessagesController().isCommunity(dialog_id)) {
+
+                        } else if (getMessagesController().isForum(dialog_id)) {
                             total_unread_count -= currentCount != null && currentCount > 0 ? 1 : 0;
                             total_unread_count += newCount > 0 ? 1 : 0;
                         } else {
@@ -1384,8 +1460,8 @@ public class NotificationsController extends BaseController implements Notificat
                 int newCount = dialogsToUpdate.get(dialogId);
                 boolean forum = false;
                 if (DialogObject.isChatDialog(dialogId)) {
-                    TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
-                    if (chat == null || chat.min || ChatObject.isNotInChat(chat)) {
+                    TLGen_Chat chat = getMessagesController().getChat(-dialogId);
+                    if (chat == null || chat.min || ChatObject.isNotInChat(chat) || ChatObject.isCommunity(chat)) {
                         newCount = 0;
                     }
                     if (chat != null) {
@@ -1462,7 +1538,9 @@ public class NotificationsController extends BaseController implements Notificat
                         }
                     }
                 } else if (canAddValue) {
-                    if (getMessagesController().isForum(dialogId)) {
+                    if (getMessagesController().isCommunity(dialogId)) {
+
+                    } else if (getMessagesController().isForum(dialogId)) {
                         total_unread_count += newCount > 0 ? 1 : 0;
                     } else {
                         total_unread_count += newCount;
@@ -1498,7 +1576,7 @@ public class NotificationsController extends BaseController implements Notificat
         });
     }
 
-    public void processLoadedUnreadMessages(LongSparseArray<Integer> dialogs, ArrayList<TLRPC.Message> messages, ArrayList<MessageObject> push, ArrayList<TLRPC.User> users, ArrayList<TLRPC.Chat> chats, ArrayList<TLRPC.EncryptedChat> encryptedChats, Collection<StoryNotification> storyPushes) {
+    public void processLoadedUnreadMessages(LongSparseArray<Integer> dialogs, ArrayList<TLRPC.Message> messages, ArrayList<MessageObject> push, ArrayList<TLGen_User> users, ArrayList<TLGen_Chat> chats, ArrayList<TLRPC.EncryptedChat> encryptedChats, Collection<StoryNotification> storyPushes) {
         getMessagesController().putUsers(users, true);
         getMessagesController().putChats(chats, true);
         getMessagesController().putEncryptedChats(encryptedChats, true);
@@ -1521,8 +1599,8 @@ public class NotificationsController extends BaseController implements Notificat
                         continue;
                     }
                     if (message.fwd_from != null && message.fwd_from.imported ||
-                            message.action instanceof TLRPC.TL_messageActionSetMessagesTTL ||
-                            message.silent && (message.action instanceof TLRPC.TL_messageActionContactSignUp || message.action instanceof TLRPC.TL_messageActionUserJoined)) {
+                            message.action instanceof TLGen_MessageAction_messageActionSetMessagesTTL ||
+                            message.silent && (message.action instanceof TLGen_MessageAction_messageActionContactSignUp || message.action instanceof TLRPC.TL_messageActionUserJoined)) {
                         continue;
                     }
                     long did;
@@ -1594,7 +1672,9 @@ public class NotificationsController extends BaseController implements Notificat
                 }
                 int count = dialogs.valueAt(a);
                 pushDialogs.put(dialog_id, count);
-                if (getMessagesController().isForum(dialog_id)) {
+                if (getMessagesController().isCommunity(dialog_id)) {
+
+                } else if (getMessagesController().isForum(dialog_id)) {
                     total_unread_count += count > 0 ? 1 : 0;
                 } else {
                     total_unread_count += count;
@@ -1661,7 +1741,9 @@ public class NotificationsController extends BaseController implements Notificat
                     Integer currentCount = pushDialogs.get(dialogId);
                     int newCount = currentCount != null ? currentCount + 1 : 1;
 
-                    if (getMessagesController().isForum(dialogId)) {
+                    if (getMessagesController().isCommunity(dialogId)) {
+
+                    } else if (getMessagesController().isForum(dialogId)) {
                         if (currentCount != null) {
                             total_unread_count -= currentCount > 0 ? 1 : 0;
                         }
@@ -1710,55 +1792,61 @@ public class NotificationsController extends BaseController implements Notificat
     private int getTotalAllUnreadCount() {
         int count = 0;
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-            if (!UserConfig.getInstance(a).isClientActivated() || !SharedConfig.showNotificationsForAllAccounts && UserConfig.selectedAccount != a) {
+            if (!UserConfig.getInstance(a).isClientActivated()) {
                 continue;
             }
-            NotificationsController controller = getInstance(a);
-            if (controller.showBadgeNumber) {
-                if (controller.showBadgeMessages) {
-                    if (controller.showBadgeMuted) {
-                        try {
-                            final ArrayList<TLRPC.Dialog> dialogs = new ArrayList<>(MessagesController.getInstance(a).allDialogs);
-                            for (int i = 0, N = dialogs.size(); i < N; i++) {
-                                TLRPC.Dialog dialog = dialogs.get(i);
-                                if (dialog != null && DialogObject.isChatDialog(dialog.id)) {
-                                    TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
-                                    if (ChatObject.isNotInChat(chat)) {
-                                        continue;
-                                    }
-                                }
-                                if (dialog != null) {
-                                    count += MessagesController.getInstance(a).getDialogUnreadCount(dialog);
+            if (!SharedConfig.showNotificationsForAllAccounts && UserConfig.selectedAccount != a) {
+                continue;
+            }
+
+            final NotificationsController controller = getInstance(a);
+            if (!controller.showBadgeNumber) {
+                continue;
+            }
+
+            if (controller.showBadgeMessages) {
+                if (controller.showBadgeMuted) {
+                    try {
+                        final ArrayList<TLGen_Dialog> dialogs = new ArrayList<>(MessagesController.getInstance(a).allDialogs);
+                        for (int i = 0, N = dialogs.size(); i < N; i++) {
+                            TLGen_Dialog dialog = dialogs.get(i);
+                            if (dialog != null && DialogObject.isChatDialog(dialog.id)) {
+                                TLGen_Chat chat = getMessagesController().getChat(-dialog.id);
+                                if (ChatObject.isNotInChat(chat) || ChatObject.isCommunity(chat)) {
+                                    continue;
                                 }
                             }
-                        } catch (Exception e) {
-                            FileLog.e(e);
+                            if (dialog != null) {
+                                count += MessagesController.getInstance(a).getDialogUnreadCount(dialog);
+                            }
                         }
-                    } else {
-                        count += controller.total_unread_count;
+                    } catch (Exception e) {
+                        FileLog.e(e);
                     }
                 } else {
-                    if (controller.showBadgeMuted) {
-                        try {
-                            for (int i = 0, N = MessagesController.getInstance(a).allDialogs.size(); i < N; i++) {
-                                TLRPC.Dialog dialog = MessagesController.getInstance(a).allDialogs.get(i);
-                                if (DialogObject.isChatDialog(dialog.id)) {
-                                    TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
-                                    if (ChatObject.isNotInChat(chat)) {
-                                        continue;
-                                    }
-                                }
-                                if (MessagesController.getInstance(a).getDialogUnreadCount(dialog) != 0) {
-                                    count++;
+                    count += controller.total_unread_count;
+                }
+            } else {
+                if (controller.showBadgeMuted) {
+                    try {
+                        for (int i = 0, N = MessagesController.getInstance(a).allDialogs.size(); i < N; i++) {
+                            TLGen_Dialog dialog = MessagesController.getInstance(a).allDialogs.get(i);
+                            if (DialogObject.isChatDialog(dialog.id)) {
+                                TLGen_Chat chat = getMessagesController().getChat(-dialog.id);
+                                if (ChatObject.isNotInChat(chat) || ChatObject.isCommunity(chat)) {
+                                    continue;
                                 }
                             }
-                        } catch (Exception e) {
-                            //ignore, no thread synchronizations for fast
-                            FileLog.e(e, false);
+                            if (MessagesController.getInstance(a).getDialogUnreadCount(dialog) != 0) {
+                                count++;
+                            }
                         }
-                    } else {
-                        count += controller.pushDialogs.size();
+                    } catch (Exception e) {
+                        //ignore, no thread synchronizations for fast
+                        FileLog.e(e, false);
                     }
+                } else {
+                    count += controller.pushDialogs.size();
                 }
             }
         }
@@ -1843,7 +1931,7 @@ public class NotificationsController extends BaseController implements Notificat
             fromId = MessageObject.getPeerId(messageObject.messageOwner.fwd_from.from_id);
         }
         if (fromId > 0) {
-            TLRPC.User user = getMessagesController().getUser(fromId);
+            TLGen_User user = getMessagesController().getUser(fromId);
             if (user != null) {
                 name = UserObject.getUserName(user);
                 if (chat_id != 0) {
@@ -1857,7 +1945,7 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
         } else {
-            TLRPC.Chat chat = getMessagesController().getChat(-fromId);
+            TLGen_Chat chat = getMessagesController().getChat(-fromId);
             if (chat != null) {
                 name = getTitle(chat);
                 userName[0] = name;
@@ -1866,7 +1954,7 @@ public class NotificationsController extends BaseController implements Notificat
         if (name != null && fromId > 0 && UserObject.isReplyUser(dialogId) && messageObject.messageOwner.fwd_from != null && messageObject.messageOwner.fwd_from.saved_from_peer != null) {
             long id = MessageObject.getPeerId(messageObject.messageOwner.fwd_from.saved_from_peer);
             if (DialogObject.isChatDialog(id)) {
-                TLRPC.Chat chat = getMessagesController().getChat(-id);
+                TLGen_Chat chat = getMessagesController().getChat(-id);
                 if (chat != null) {
                     name += " @ " + getTitle(chat);
                     if (userName[0] != null) {
@@ -1879,7 +1967,7 @@ public class NotificationsController extends BaseController implements Notificat
         if (name == null) {
             return null;
         }
-        TLRPC.Chat chat = null;
+        TLGen_Chat chat = null;
         if (chat_id != 0) {
             chat = getMessagesController().getChat(chat_id);
             if (chat == null) {
@@ -1903,13 +1991,15 @@ public class NotificationsController extends BaseController implements Notificat
             if (dialogPreviewEnabled && (chat_id == 0 && fromId != 0 && preferences.getBoolean("EnablePreviewAll", true) || chat_id != 0 && (!isChannel && preferences.getBoolean("EnablePreviewGroup", true) || isChannel && preferences.getBoolean("EnablePreviewChannel", true)))) {
                 if (messageObject.messageOwner instanceof TLRPC.TL_messageService) {
                     userName[0] = null;
-                    if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetSameChatWallPaper) {
+                    if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGramTransfer) {
+                        return getGramTransferNotification(messageObject, name);
+                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetSameChatWallPaper) {
                         return LocaleController.getString(R.string.WallpaperSameNotification);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetChatWallPaper) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetChatWallPaper) {
                         return LocaleController.getString(R.string.WallpaperNotification);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGeoProximityReached) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionContactSignUp) {
+                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionContactSignUp) {
                         return LocaleController.formatString(R.string.NotificationContactJoined, name);
                     } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserUpdatedPhoto) {
                         return LocaleController.formatString(R.string.NotificationContactNewPhoto, name);
@@ -1917,30 +2007,32 @@ public class NotificationsController extends BaseController implements Notificat
                         String date = LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(((long) messageObject.messageOwner.date) * 1000), LocaleController.getInstance().getFormatterDay().format(((long) messageObject.messageOwner.date) * 1000));
                         return LocaleController.formatString(R.string.NotificationUnrecognizedDevice, getUserConfig().getCurrentUser().first_name, date, messageObject.messageOwner.action.title, messageObject.messageOwner.action.address);
                     } else if (TlUtils.isInstance(messageObject.messageOwner.action,
-                            TLRPC.TL_messageActionGameScore.class,
-                            TLRPC.TL_messageActionPaymentSent.class,
-                            TLRPC.TL_messageActionPaymentSentMe.class,
-                            TLRPC.TL_messageActionStarGift.class,
-                            TLRPC.TL_messageActionGiftPremium.class,
-                            TLRPC.TL_messageActionStarGiftUnique.class,
-                            TLRPC.TL_messageActionPaidMessagesPrice.class,
-                            TLRPC.TL_messageActionPaidMessagesRefunded.class,
-                            TLRPC.TL_messageActionGiftTon.class
+                            TLGen_MessageAction_messageActionGameScore.class,
+                            TLGen_MessageAction_messageActionPaymentSent.class,
+                            TLGen_MessageAction_messageActionPaymentSentMe.class,
+                            TLGen_MessageAction_messageActionStarGift.class,
+                            TLGen_MessageAction_messageActionGiftPremium.class,
+                            TLGen_MessageAction_messageActionStarGiftUnique.class,
+                            TLGen_MessageAction_messageActionPaidMessagesPrice.class,
+                            TLGen_MessageAction_messageActionPaidMessagesRefunded.class,
+                            TLGen_MessageAction_messageActionGiftTon.class,
+                            TLGen_MessageAction_messageActionBotInvite.class,
+                            TLGen_MessageAction_messageActionStarGiftOnchainOffer.class
                     )) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPhoneCall) {
                         if (messageObject.messageOwner.action.video) {
                             return LocaleController.getString(R.string.CallMessageVideoIncomingMissed);
                         } else {
                             return LocaleController.getString(R.string.CallMessageIncomingMissed);
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionConferenceCall) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
                         if (messageObject.messageOwner.action.video) {
                             return LocaleController.getString(R.string.CallMessageVideoIncomingConferenceMissed);
                         } else {
                             return LocaleController.getString(R.string.CallMessageIncomingConferenceMissed);
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatAddUser) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatAddUser) {
                         long singleUserId = messageObject.messageOwner.action.user_id;
                         if (singleUserId == 0 && messageObject.messageOwner.action.users.size() == 1) {
                             singleUserId = messageObject.messageOwner.action.users.get(0);
@@ -1952,7 +2044,7 @@ public class NotificationsController extends BaseController implements Notificat
                                 if (singleUserId == selfUsedId) {
                                     return LocaleController.formatString(R.string.NotificationInvitedToGroup, name, getTitle(chat));
                                 } else {
-                                    TLRPC.User u2 = getMessagesController().getUser(singleUserId);
+                                    TLGen_User u2 = getMessagesController().getUser(singleUserId);
                                     if (u2 == null) {
                                         return null;
                                     }
@@ -1970,7 +2062,7 @@ public class NotificationsController extends BaseController implements Notificat
                         } else {
                             StringBuilder names = new StringBuilder();
                             for (int a = 0; a < messageObject.messageOwner.action.users.size(); a++) {
-                                TLRPC.User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
+                                TLGen_User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
                                 if (user != null) {
                                     String name2 = UserObject.getUserName(user);
                                     if (names.length() != 0) {
@@ -1981,15 +2073,15 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                             return LocaleController.formatString(R.string.NotificationGroupAddMember, name, getTitle(chat), names.toString());
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGroupCall) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGroupCall) {
                         if (messageObject.messageOwner.action.duration != 0) {
                             return LocaleController.formatString(R.string.NotificationGroupEndedCall, name, getTitle(chat));
                         } else {
                             return LocaleController.formatString(R.string.NotificationGroupCreatedCall, name, getTitle(chat));
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGroupCallScheduled) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGroupCallScheduled) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionInviteToGroupCall) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionInviteToGroupCall) {
                         long singleUserId = messageObject.messageOwner.action.user_id;
                         if (singleUserId == 0 && messageObject.messageOwner.action.users.size() == 1) {
                             singleUserId = messageObject.messageOwner.action.users.get(0);
@@ -1998,7 +2090,7 @@ public class NotificationsController extends BaseController implements Notificat
                             if (singleUserId == selfUsedId) {
                                 return LocaleController.formatString(R.string.NotificationGroupInvitedYouToCall, name, getTitle(chat));
                             } else {
-                                TLRPC.User u2 = getMessagesController().getUser(singleUserId);
+                                TLGen_User u2 = getMessagesController().getUser(singleUserId);
                                 if (u2 == null) {
                                     return null;
                                 }
@@ -2007,7 +2099,7 @@ public class NotificationsController extends BaseController implements Notificat
                         } else {
                             StringBuilder names = new StringBuilder();
                             for (int a = 0; a < messageObject.messageOwner.action.users.size(); a++) {
-                                TLRPC.User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
+                                TLGen_User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
                                 if (user != null) {
                                     String name2 = UserObject.getUserName(user);
                                     if (names.length() != 0) {
@@ -2018,13 +2110,13 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                             return LocaleController.formatString(R.string.NotificationGroupInvitedToCall, name, getTitle(chat), names.toString());
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftCode) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiftCode) {
                         return LocaleController.getString(R.string.BoostingReceivedGiftNoName);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByLink) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByLink) {
                         return LocaleController.formatString(R.string.NotificationInvitedToGroupByLink, name, getTitle(chat));
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatEditTitle) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatEditTitle) {
                         return LocaleController.formatString(R.string.NotificationEditedGroupName, name, messageObject.messageOwner.action.title);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatEditPhoto || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatDeletePhoto) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatEditPhoto || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatDeletePhoto) {
                         if (messageObject.messageOwner.peer_id.channel_id != 0 && !chat.megagroup) {
                             if (messageObject.isVideoAvatar()) {
                                 return LocaleController.formatString(R.string.ChannelVideoEditNotification, getTitle(chat));
@@ -2038,35 +2130,35 @@ public class NotificationsController extends BaseController implements Notificat
                                 return LocaleController.formatString(R.string.NotificationEditedGroupPhoto, name, getTitle(chat));
                             }
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatDeleteUser) {
                         if (messageObject.messageOwner.action.user_id == selfUsedId) {
                             return LocaleController.formatString(R.string.NotificationGroupKickYou, name, getTitle(chat));
                         } else if (messageObject.messageOwner.action.user_id == fromId) {
                             return LocaleController.formatString(R.string.NotificationGroupLeftMember, name, getTitle(chat));
                         } else {
-                            TLRPC.User u2 = getMessagesController().getUser(messageObject.messageOwner.action.user_id);
+                            TLGen_User u2 = getMessagesController().getUser(messageObject.messageOwner.action.user_id);
                             if (u2 == null) {
                                 return null;
                             }
                             return LocaleController.formatString(R.string.NotificationGroupKickMember, name, getTitle(chat), UserObject.getUserName(u2));
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatCreate) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatCreate) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChannelCreate) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChannelCreate) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatMigrateTo) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatMigrateTo) {
                         return LocaleController.formatString(R.string.ActionMigrateFromGroupNotify, getTitle(chat));
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChannelMigrateFrom) {
                         return LocaleController.formatString(R.string.ActionMigrateFromGroupNotify, messageObject.messageOwner.action.title);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionScreenshotTaken) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiveawayLaunch) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiveawayLaunch) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiveawayResults) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiveawayResults) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSuggestBirthday) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSuggestBirthday) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPinMessage) {
                         if (chat != null && (!ChatObject.isChannel(chat) || chat.megagroup)) {
                             if (messageObject.replyMessageObject == null) {
                                 return LocaleController.formatString(R.string.NotificationActionPinnedNoText, name, getTitle(chat));
@@ -2293,8 +2385,8 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                             }
                         }
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) {
-                        String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLRPC.TL_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetChatTheme) {
+                        String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLGen_MessageAction_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
                         if (TextUtils.isEmpty(emoticon)) {
                             msg = dialogId == selfUsedId
                                     ? LocaleController.formatString(R.string.ChatThemeDisabledYou)
@@ -2305,24 +2397,24 @@ public class NotificationsController extends BaseController implements Notificat
                                     : LocaleController.formatString(R.string.ChatThemeChangedTo, name, emoticon);
                         }
                         return msg;
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByRequest) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPrizeStars) {
-                        final TLRPC.TL_messageActionPrizeStars action = (TLRPC.TL_messageActionPrizeStars) messageObject.messageOwner.action;
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPrizeStars) {
+                        final TLGen_MessageAction_messageActionPrizeStars action = (TLGen_MessageAction_messageActionPrizeStars) messageObject.messageOwner.action;
                         final long did = DialogObject.getPeerDialogId(action.boost_peer);
                         final String peername;
                         if (did >= 0) {
                             peername = UserObject.getForcedFirstName(getMessagesController().getUser(did));
                         } else {
-                            TLRPC.Chat peerchat = getMessagesController().getChat(-did);
+                            TLGen_Chat peerchat = getMessagesController().getChat(-did);
                             peername = peerchat == null ? "" : getTitle(peerchat);
                         }
                         return LocaleController.formatPluralStringComma("BoostingReceivedStars", (int) action.stars, peername);
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPaymentRefunded) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPaymentRefunded) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoCompletions) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoCompletions) {
                         return messageObject.messageText.toString();
-                    } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoAppendTasks) {
+                    } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoAppendTasks) {
                         return messageObject.messageText.toString();
                     }
                 } else {
@@ -2337,12 +2429,12 @@ public class NotificationsController extends BaseController implements Notificat
                         final int count = paidMedia.extended_media.size();
                         boolean video = false;
                         for (int i = 0; i < count; ++i) {
-                            TLRPC.MessageExtendedMedia emedia = paidMedia.extended_media.get(i);
-                            if (emedia instanceof TLRPC.TL_messageExtendedMedia) {
-                                video = ((TLRPC.TL_messageExtendedMedia) emedia).media instanceof TLRPC.TL_messageMediaDocument &&
-                                        MessageObject.isVideoDocument(((TLRPC.TL_messageExtendedMedia) emedia).media.document);
-                            } else if (emedia instanceof TLRPC.TL_messageExtendedMediaPreview) {
-                                video = (((TLRPC.TL_messageExtendedMediaPreview) emedia).flags & 4) != 0;
+                            TLGen_MessageExtendedMedia emedia = paidMedia.extended_media.get(i);
+                            if (emedia instanceof TLGen_MessageExtendedMedia_messageExtendedMedia) {
+                                video = ((TLGen_MessageExtendedMedia_messageExtendedMedia) emedia).media instanceof TLRPC.TL_messageMediaDocument &&
+                                        MessageObject.isVideoDocument(((TLGen_MessageExtendedMedia_messageExtendedMedia) emedia).media.document);
+                            } else if (emedia instanceof TLGen_MessageExtendedMedia_messageExtendedMediaPreview) {
+                                video = (((TLGen_MessageExtendedMedia_messageExtendedMediaPreview) emedia).flags & 4) != 0;
                             }
                             if (video) break;
                         }
@@ -2385,6 +2477,12 @@ public class NotificationsController extends BaseController implements Notificat
                         }
                     } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaToDo) {
                         return LocaleController.getString(R.string.Todo);
+                    } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaWidget) {
+                        // The caption, or "Widget" for a widget sent without one.
+                        if (TextUtils.isEmpty(messageObject.messageOwner.message)) {
+                            return LocaleController.getString(R.string.AttachWidget);
+                        }
+                        return replaceSpoilers(messageObject);
                     } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaGiveaway) {
                         return LocaleController.getString(R.string.BoostingGiveaway);
                     } else if (messageObject.messageOwner.media instanceof TLRPC.TL_messageMediaGiveawayResults) {
@@ -2535,13 +2633,13 @@ public class NotificationsController extends BaseController implements Notificat
                     name = LocaleController.getString(R.string.NotificationMessageScheduledName);
                 }
             } else {
-                TLRPC.User user = getMessagesController().getUser(fromId);
+                TLGen_User user = getMessagesController().getUser(fromId);
                 if (user != null) {
                     name = UserObject.getUserName(user);
                 }
             }
         } else {
-            TLRPC.Chat chat = getMessagesController().getChat(-fromId);
+            TLGen_Chat chat = getMessagesController().getChat(-fromId);
             if (chat != null) {
                 name = getTitle(chat);
             }
@@ -2550,7 +2648,7 @@ public class NotificationsController extends BaseController implements Notificat
         if (name == null) {
             return null;
         }
-        TLRPC.Chat chat = null;
+        TLGen_Chat chat = null;
         if (chatId != 0) {
             chat = getMessagesController().getChat(chatId);
             if (chat == null) {
@@ -2565,50 +2663,53 @@ public class NotificationsController extends BaseController implements Notificat
             if (chatId == 0 && fromId != 0) {
                 if (dialogPreviewEnabled && preferences.getBoolean("EnablePreviewAll", true)) {
                     if (messageObject.messageOwner instanceof TLRPC.TL_messageService) {
-                        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChangeCreator ||
-                            messageObject.messageOwner.action instanceof TLRPC.TL_messageActionNewCreatorPending) {
+                        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGramTransfer) {
+                            msg = getGramTransferNotification(messageObject, name);
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChangeCreator ||
+                            messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionNewCreatorPending ||
+                            messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionBotInvite) {
                             msg = messageObject.messageText.toString();
                         } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetSameChatWallPaper) {
                             msg = LocaleController.getString(R.string.WallpaperSameNotification);
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetChatWallPaper) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetChatWallPaper) {
                             msg = LocaleController.getString(R.string.WallpaperNotification);
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGeoProximityReached) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGeoProximityReached) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoCompletions) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoCompletions) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoAppendTasks) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoAppendTasks) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionContactSignUp) {
+                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserJoined || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionContactSignUp) {
                             msg = LocaleController.formatString(R.string.NotificationContactJoined, name);
                         } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionUserUpdatedPhoto) {
                             msg = LocaleController.formatString(R.string.NotificationContactNewPhoto, name);
                         } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionLoginUnknownLocation) {
                             String date = LocaleController.formatString(R.string.formatDateAtTime, LocaleController.getInstance().getFormatterYear().format(((long) messageObject.messageOwner.date) * 1000), LocaleController.getInstance().getFormatterDay().format(((long) messageObject.messageOwner.date) * 1000));
                             msg = LocaleController.formatString(R.string.NotificationUnrecognizedDevice, getUserConfig().getCurrentUser().first_name, date, messageObject.messageOwner.action.title, messageObject.messageOwner.action.address);
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGameScore || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPaymentSent || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPaymentSentMe) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGameScore || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPaymentSent || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPaymentSentMe) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGift || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftPremium || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftTon) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionStarGift || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiftPremium || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiftTon) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGiftUnique) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionStarGiftUnique || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionStarGiftOnchainOffer) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSuggestBirthday) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSuggestBirthday) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPaidMessagesRefunded || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPaidMessagesPrice) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPaidMessagesRefunded || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPaidMessagesPrice) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPhoneCall) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPhoneCall) {
                             if (messageObject.messageOwner.action.video) {
                                 msg = LocaleController.getString(R.string.CallMessageVideoIncomingMissed);
                             } else {
                                 msg = LocaleController.getString(R.string.CallMessageIncomingMissed);
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionConferenceCall) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionConferenceCall) {
                             if (messageObject.messageOwner.action.video) {
                                 msg = LocaleController.getString(R.string.CallMessageVideoIncomingConferenceMissed);
                             } else {
                                 msg = LocaleController.getString(R.string.CallMessageIncomingConferenceMissed);
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) {
-                            String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLRPC.TL_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetChatTheme) {
+                            String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLGen_MessageAction_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
                             if (TextUtils.isEmpty(emoticon)) {
                                 msg = dialogId == selfUsedId
                                         ? LocaleController.formatString(R.string.ChatThemeDisabledYou)
@@ -2726,7 +2827,7 @@ public class NotificationsController extends BaseController implements Notificat
                 boolean isChannel = ChatObject.isChannel(chat) && !chat.megagroup;
                 if (dialogPreviewEnabled && (!isChannel && preferences.getBoolean("EnablePreviewGroup", true) || isChannel && preferences.getBoolean("EnablePreviewChannel", true))) {
                     if (messageObject.messageOwner instanceof TLRPC.TL_messageService) {
-                        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatAddUser) {
+                        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatAddUser) {
                             long singleUserId = messageObject.messageOwner.action.user_id;
                             if (singleUserId == 0 && messageObject.messageOwner.action.users.size() == 1) {
                                 singleUserId = messageObject.messageOwner.action.users.get(0);
@@ -2738,7 +2839,7 @@ public class NotificationsController extends BaseController implements Notificat
                                     if (singleUserId == selfUsedId) {
                                         msg = LocaleController.formatString(R.string.NotificationInvitedToGroup, name, getTitle(chat));
                                     } else {
-                                        TLRPC.User u2 = getMessagesController().getUser(singleUserId);
+                                        TLGen_User u2 = getMessagesController().getUser(singleUserId);
                                         if (u2 == null) {
                                             return null;
                                         }
@@ -2756,7 +2857,7 @@ public class NotificationsController extends BaseController implements Notificat
                             } else {
                                 StringBuilder names = new StringBuilder();
                                 for (int a = 0; a < messageObject.messageOwner.action.users.size(); a++) {
-                                    TLRPC.User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
+                                    TLGen_User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
                                     if (user != null) {
                                         String name2 = UserObject.getUserName(user);
                                         if (names.length() != 0) {
@@ -2767,15 +2868,15 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                                 msg = LocaleController.formatString(R.string.NotificationGroupAddMember, name, getTitle(chat), names.toString());
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGroupCall) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGroupCall) {
                             if (messageObject.messageOwner.action.duration != 0) {
                                 return LocaleController.formatString(R.string.NotificationGroupEndedCall, name, getTitle(chat));
                             } else {
                                 return LocaleController.formatString(R.string.NotificationGroupCreatedCall, name, getTitle(chat));
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGroupCallScheduled) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGroupCallScheduled) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionInviteToGroupCall) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionInviteToGroupCall) {
                             long singleUserId = messageObject.messageOwner.action.user_id;
                             if (singleUserId == 0 && messageObject.messageOwner.action.users.size() == 1) {
                                 singleUserId = messageObject.messageOwner.action.users.get(0);
@@ -2784,7 +2885,7 @@ public class NotificationsController extends BaseController implements Notificat
                                 if (singleUserId == selfUsedId) {
                                     msg = LocaleController.formatString(R.string.NotificationGroupInvitedYouToCall, name, getTitle(chat));
                                 } else {
-                                    TLRPC.User u2 = getMessagesController().getUser(singleUserId);
+                                    TLGen_User u2 = getMessagesController().getUser(singleUserId);
                                     if (u2 == null) {
                                         return null;
                                     }
@@ -2793,7 +2894,7 @@ public class NotificationsController extends BaseController implements Notificat
                             } else {
                                 StringBuilder names = new StringBuilder();
                                 for (int a = 0; a < messageObject.messageOwner.action.users.size(); a++) {
-                                    TLRPC.User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
+                                    TLGen_User user = getMessagesController().getUser(messageObject.messageOwner.action.users.get(a));
                                     if (user != null) {
                                         String name2 = UserObject.getUserName(user);
                                         if (names.length() != 0) {
@@ -2804,24 +2905,24 @@ public class NotificationsController extends BaseController implements Notificat
                                 }
                                 msg = LocaleController.formatString(R.string.NotificationGroupInvitedToCall, name, getTitle(chat), names.toString());
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGiftCode) {
-                            TLRPC.TL_messageActionGiftCode giftCode = (TLRPC.TL_messageActionGiftCode) messageObject.messageOwner.action;
-                            TLRPC.Chat fromChat = MessagesController.getInstance(currentAccount).getChat(-DialogObject.getPeerDialogId(giftCode.boost_peer));
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGiftCode) {
+                            TLGen_MessageAction_messageActionGiftCode giftCode = (TLGen_MessageAction_messageActionGiftCode) messageObject.messageOwner.action;
+                            TLGen_Chat fromChat = MessagesController.getInstance(currentAccount).getChat(-DialogObject.getPeerDialogId(giftCode.boost_peer));
                             String from = fromChat == null ? null : getTitle(fromChat);
                             if (from == null) {
                                 msg = LocaleController.getString(R.string.BoostingReceivedGiftNoName);
                             } else {
-                                msg = LocaleController.formatString(R.string.NotificationMessageGiftCode, from, LocaleController.formatPluralString("Months", giftCode.months));
+                                msg = LocaleController.formatString(R.string.NotificationMessageGiftCode, from, LocaleController.formatPluralString("Months", MessageObject.getGiftPremiumMonths(giftCode)));
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByLink) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByLink) {
                             msg = LocaleController.formatString(R.string.NotificationInvitedToGroupByLink, name, getTitle(chat));
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatEditTitle) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatEditTitle) {
                             msg = LocaleController.formatString(R.string.NotificationEditedGroupName, name, messageObject.messageOwner.action.title);
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoCompletions) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoCompletions) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTodoAppendTasks) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTodoAppendTasks) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatEditPhoto || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatDeletePhoto) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatEditPhoto || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatDeletePhoto) {
                             if (messageObject.messageOwner.peer_id.channel_id != 0 && !chat.megagroup) {
                                 if (messageObject.isVideoAvatar()) {
                                     msg = LocaleController.formatString(R.string.ChannelVideoEditNotification, getTitle(chat));
@@ -2835,29 +2936,29 @@ public class NotificationsController extends BaseController implements Notificat
                                     msg = LocaleController.formatString(R.string.NotificationEditedGroupPhoto, name, getTitle(chat));
                                 }
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatDeleteUser) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatDeleteUser) {
                             if (messageObject.messageOwner.action.user_id == selfUsedId) {
                                 msg = LocaleController.formatString(R.string.NotificationGroupKickYou, name, getTitle(chat));
                             } else if (messageObject.messageOwner.action.user_id == fromId) {
                                 msg = LocaleController.formatString(R.string.NotificationGroupLeftMember, name, getTitle(chat));
                             } else {
-                                TLRPC.User u2 = getMessagesController().getUser(messageObject.messageOwner.action.user_id);
+                                TLGen_User u2 = getMessagesController().getUser(messageObject.messageOwner.action.user_id);
                                 if (u2 == null) {
                                     return null;
                                 }
                                 msg = LocaleController.formatString(R.string.NotificationGroupKickMember, name, getTitle(chat), UserObject.getUserName(u2));
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatCreate) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatCreate) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChannelCreate) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChannelCreate) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatMigrateTo) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatMigrateTo) {
                             msg = LocaleController.formatString(R.string.ActionMigrateFromGroupNotify, getTitle(chat));
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChannelMigrateFrom) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChannelMigrateFrom) {
                             msg = LocaleController.formatString(R.string.ActionMigrateFromGroupNotify, messageObject.messageOwner.action.title);
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionScreenshotTaken) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionScreenshotTaken) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionPinMessage) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionPinMessage) {
                             if (!ChatObject.isChannel(chat) || chat.megagroup) {
                                 if (messageObject.replyMessageObject == null) {
                                     msg = LocaleController.formatString(R.string.NotificationActionPinnedNoText, name, getTitle(chat));
@@ -3009,10 +3110,10 @@ public class NotificationsController extends BaseController implements Notificat
                                     }
                                 }
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionGameScore) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionGameScore) {
                             msg = messageObject.messageText.toString();
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionSetChatTheme) {
-                            String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLRPC.TL_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionSetChatTheme) {
+                            String emoticon = TlUtils.getThemeEmoticonOrGiftTitle(((TLGen_MessageAction_messageActionSetChatTheme) messageObject.messageOwner.action).theme);
                             if (TextUtils.isEmpty(emoticon)) {
                                 msg = dialogId == selfUsedId
                                         ? LocaleController.formatString(R.string.ChatThemeDisabledYou)
@@ -3022,7 +3123,7 @@ public class NotificationsController extends BaseController implements Notificat
                                         ? LocaleController.formatString(R.string.ChatThemeChangedYou, emoticon)
                                         : LocaleController.formatString(R.string.ChatThemeChangedTo, name, emoticon);
                             }
-                        } else if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest) {
+                        } else if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByRequest) {
                             msg = messageObject.messageText.toString();
                         }
                     } else if (ChatObject.isChannel(chat) && !chat.megagroup) {
@@ -3225,7 +3326,7 @@ public class NotificationsController extends BaseController implements Notificat
 
     private boolean isPersonalMessage(MessageObject messageObject) {
         return messageObject.messageOwner.peer_id != null && messageObject.messageOwner.peer_id.chat_id == 0 && messageObject.messageOwner.peer_id.channel_id == 0
-                && (messageObject.messageOwner.action == null || messageObject.messageOwner.action instanceof TLRPC.TL_messageActionEmpty) || messageObject.isStoryReactionPush;
+                && (messageObject.messageOwner.action == null || messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionEmpty) || messageObject.isStoryReactionPush;
     }
 
     private int getNotifyOverride(SharedPreferences preferences, long dialog_id, long topicId) {
@@ -3299,7 +3400,7 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     private void playInChatSound() {
-        if (!inChatSoundEnabled || MediaController.getInstance().isRecordingAudio()) {
+        if (!inChatSoundEnabled || MediaController.getInstance().isCapturingAudio()) {
             return;
         }
         try {
@@ -3572,7 +3673,7 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     @SuppressLint("RestrictedApi")
-    private String createNotificationShortcut(NotificationCompat.Builder builder, long did, String name, TLRPC.User user, TLRPC.Chat chat, Person person, boolean supportsBubble) {
+    private String createNotificationShortcut(NotificationCompat.Builder builder, long did, String name, TLGen_User user, TLGen_Chat chat, Person person, boolean supportsBubble) {
         if (unsupportedNotificationShortcut() || ChatObject.isChannel(chat) && !chat.megagroup) {
             return null;
         }
@@ -3734,7 +3835,7 @@ public class NotificationsController extends BaseController implements Notificat
             }
 
             if (channelsId != null || groupsId != null || reactionsId != null || storiesId != null || privateId != null || otherId != null) {
-                final TLRPC.User user = getMessagesController().getUser(getUserConfig().getClientUserId());
+                final TLGen_User user = getMessagesController().getUser(getUserConfig().getClientUserId());
                 if (user == null) {
                     getUserConfig().getCurrentUser();
                 }
@@ -4117,7 +4218,7 @@ public class NotificationsController extends BaseController implements Notificat
                     msg.date = Math.min(msg.date, (int) (storyPushMessages.get(i).date / 1000L));
                     storiesCount += storyPushMessages.get(i).dateByIds.size();
                 }
-                TLRPC.TL_peerUser peer = new TLRPC.TL_peerUser();
+                TLGen_Peer_peerUser peer = new TLGen_Peer_peerUser();
                 msg.dialog_id = peer.user_id = lastStoryNotification.dialogId;
                 msg.peer_id = peer;
                 ArrayList<String> names = new ArrayList<>();
@@ -4186,8 +4287,8 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
 
-            TLRPC.User user = getMessagesController().getUser(userId);
-            TLRPC.Chat chat = null;
+            TLGen_User user = getMessagesController().getUser(userId);
+            TLGen_Chat chat = null;
             if (chatId != 0) {
                 chat = getMessagesController().getChat(chatId);
                 if (chat == null && lastMessageObject.isFcmMessage()) {
@@ -4328,7 +4429,7 @@ public class NotificationsController extends BaseController implements Notificat
                 mBuilder.setStyle(inboxStyle);
             }
 
-            if (!notifyAboutLast || !value || MediaController.getInstance().isRecordingAudio() || silent == 1) {
+            if (!notifyAboutLast || !value || MediaController.getInstance().isCapturingAudio() || silent == 1) {
                 notifyDisabled = true;
             }
 
@@ -4702,18 +4803,20 @@ public class NotificationsController extends BaseController implements Notificat
 
             boolean hasCallback = false;
             if (!AndroidUtilities.needShowPasscode() && !SharedConfig.isWaitingForPasscodeEnter && lastMessageObject.getDialogId() == 777000) {
-                if (lastMessageObject.messageOwner.reply_markup != null) {
-                    ArrayList<TLRPC.TL_keyboardButtonRow> rows = lastMessageObject.messageOwner.reply_markup.rows;
+                if (lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+                    final TLRPC.TL_replyInlineMarkup replyInlineMarkup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
+                    ArrayList<TL_keyboard.KeyboardInlineButtonRow> rows = replyInlineMarkup.rows;
                     for (int a = 0, size = rows.size(); a < size; a++) {
-                        TLRPC.TL_keyboardButtonRow row = rows.get(a);
+                        TL_keyboard.KeyboardInlineButtonRow row = rows.get(a);
                         for (int b = 0, size2 = row.buttons.size(); b < size2; b++) {
-                            TLRPC.KeyboardButton button = row.buttons.get(b);
-                            if (button instanceof TLRPC.TL_keyboardButtonCallback) {
+                            TL_keyboard.KeyboardInlineButton button = row.buttons.get(b);
+                            final TL_keyboard.TL_inlineButtonTypeCallback buttonTypeCallback = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeCallback.class);
+                            if (buttonTypeCallback != null) {
                                 Intent callbackIntent = new Intent(ApplicationLoader.applicationContext, NotificationCallbackReceiver.class);
                                 callbackIntent.putExtra("currentAccount", currentAccount);
                                 callbackIntent.putExtra("did", dialog_id);
-                                if (button.data != null) {
-                                    callbackIntent.putExtra("data", button.data);
+                                if (buttonTypeCallback.data != null) {
+                                    callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", lastMessageObject.getId());
                                 mBuilder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
@@ -4804,6 +4907,7 @@ public class NotificationsController extends BaseController implements Notificat
         if (Build.VERSION.SDK_INT >= 26) {
             notificationBuilder.setChannelId(validateChannelId(lastDialogId, lastTopicId, chatName, vibrationPattern, ledColor, sound, importance, isDefault, isInApp, isSilent, chatType));
         }
+        notificationBuilder.setOnlyAlertOnce(isSilent);
         Notification mainNotification = notificationBuilder.build();
         if (Build.VERSION.SDK_INT <= 19) {
             notificationManager.notify(notificationId, mainNotification);
@@ -4852,11 +4956,11 @@ public class NotificationsController extends BaseController implements Notificat
             long topicId;
             boolean story;
             String name;
-            TLRPC.User user;
-            TLRPC.Chat chat;
+            TLGen_User user;
+            TLGen_Chat chat;
             NotificationCompat.Builder notification;
 
-            NotificationHolder(int i, long li, boolean story, long topicId, String n, TLRPC.User u, TLRPC.Chat c, NotificationCompat.Builder builder) {
+            NotificationHolder(int i, long li, boolean story, long topicId, String n, TLGen_User u, TLGen_Chat c, NotificationCompat.Builder builder) {
                 id = i;
                 name = n;
                 user = u;
@@ -4940,8 +5044,8 @@ public class NotificationsController extends BaseController implements Notificat
                     maxDate = messageObjects.get(i).messageOwner.date;
                 }
             }
-            TLRPC.Chat chat = null;
-            TLRPC.User user = null;
+            TLGen_Chat chat = null;
+            TLGen_User user = null;
             boolean isChannel = false;
             boolean isSupergroup = false;
             String name;
@@ -5029,12 +5133,12 @@ public class NotificationsController extends BaseController implements Notificat
                 if (dialogId == UserObject.VERIFY && lastMessageObject != null && lastMessageObject.getForwardedFromId() != null) {
                     long did = lastMessageObject.getForwardedFromId();
                     if (DialogObject.isUserDialog(did)) {
-                        TLRPC.User fwduser = getMessagesController().getUser(did);
+                        TLGen_User fwduser = getMessagesController().getUser(did);
                         if (fwduser.photo != null && fwduser.photo.photo_small != null && fwduser.photo.photo_small.volume_id != 0 && fwduser.photo.photo_small.local_id != 0) {
                             photoPath = fwduser.photo.photo_small;
                         }
                     } else {
-                        TLRPC.Chat fwdchat = getMessagesController().getChat(-did);
+                        TLGen_Chat fwdchat = getMessagesController().getChat(-did);
                         if (fwdchat.photo != null && fwdchat.photo.photo_small != null && fwdchat.photo.photo_small.volume_id != 0 && fwdchat.photo.photo_small.local_id != 0) {
                             photoPath = fwdchat.photo.photo_small;
                         }
@@ -5167,7 +5271,7 @@ public class NotificationsController extends BaseController implements Notificat
 
             Person selfPerson = personCache.get(selfUserId);
             if (Build.VERSION.SDK_INT >= 28 && selfPerson == null) {
-                TLRPC.User sender = getMessagesController().getUser(selfUserId);
+                TLGen_User sender = getMessagesController().getUser(selfUserId);
                 if (sender == null) {
                     sender = getUserConfig().getCurrentUser();
                 }
@@ -5184,7 +5288,7 @@ public class NotificationsController extends BaseController implements Notificat
                 }
             }
 
-            boolean needAddPerson = lastMessageObject == null || !(lastMessageObject.messageOwner.action instanceof TLRPC.TL_messageActionChatJoinedByRequest);
+            boolean needAddPerson = lastMessageObject == null || !(lastMessageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionChatJoinedByRequest);
             NotificationCompat.MessagingStyle messagingStyle;
             if (selfPerson != null && needAddPerson) {
                 messagingStyle = new NotificationCompat.MessagingStyle(selfPerson);
@@ -5199,7 +5303,7 @@ public class NotificationsController extends BaseController implements Notificat
             StringBuilder text = new StringBuilder();
             String[] senderName = new String[1];
             boolean[] preview = new boolean[1];
-            ArrayList<TLRPC.TL_keyboardButtonRow> rows = null;
+            ArrayList<TL_keyboard.KeyboardInlineButtonRow> rows = null;
             int rowsMid = 0;
             if (dialogKey.story) {
                 ArrayList<String> names = new ArrayList<>();
@@ -5316,7 +5420,7 @@ public class NotificationsController extends BaseController implements Notificat
                                 avatar = avatarFile;
                             } else {
                                 long fromId = messageObject.getSenderId();
-                                TLRPC.User sender = getMessagesController().getUser(fromId);
+                                TLGen_User sender = getMessagesController().getUser(fromId);
                                 if (sender == null) {
                                     sender = getMessagesStorage().getUserSync(fromId);
                                     if (sender != null) {
@@ -5329,12 +5433,12 @@ public class NotificationsController extends BaseController implements Notificat
                             }
                             if (avatar == null && dialogId == UserObject.VERIFY && messageObject.getForwardedFromId() != null) {
                                 if (uid >= 0) {
-                                    TLRPC.User sender = getMessagesController().getUser(uid);
+                                    TLGen_User sender = getMessagesController().getUser(uid);
                                     if (sender != null && sender.photo != null && sender.photo.photo_small != null && sender.photo.photo_small.volume_id != 0 && sender.photo.photo_small.local_id != 0) {
                                         avatar = getFileLoader().getPathToAttach(sender.photo.photo_small, true);
                                     }
                                 } else {
-                                    TLRPC.Chat sender = getMessagesController().getChat(-uid);
+                                    TLGen_Chat sender = getMessagesController().getChat(-uid);
                                     if (sender != null && sender.photo != null && sender.photo.photo_small != null && sender.photo.photo_small.volume_id != 0 && sender.photo.photo_small.local_id != 0) {
                                         avatar = getFileLoader().getPathToAttach(sender.photo.photo_small, true);
                                     }
@@ -5470,8 +5574,8 @@ public class NotificationsController extends BaseController implements Notificat
                         messagingStyle.addMessage(message, ((long) messageObject.messageOwner.date) * 1000, person);
                     }
 
-                    if (dialogId == 777000 && messageObject.messageOwner.reply_markup != null) {
-                        rows = messageObject.messageOwner.reply_markup.rows;
+                    if (dialogId == 777000 && messageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+                        rows = ((TLRPC.TL_replyInlineMarkup) messageObject.messageOwner.reply_markup).rows;
                         rowsMid = messageObject.getId();
                     }
                 }
@@ -5573,6 +5677,7 @@ public class NotificationsController extends BaseController implements Notificat
                     .setContentIntent(contentIntent)
                     .extend(wearableExtender)
                     .setSortKey(String.valueOf(Long.MAX_VALUE - date))
+                    .setOnlyAlertOnce(isSilent || dialogId != lastDialogId || topicId != lastTopicId)
                     .setCategory(NotificationCompat.CATEGORY_MESSAGE);
 
             try {
@@ -5596,13 +5701,16 @@ public class NotificationsController extends BaseController implements Notificat
                 builder.setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY);
             }
 
-            TLRPC.TL_keyboardButtonCopy copybutton = null;
-            if (lastMessageObject != null && lastMessageObject.messageOwner != null && lastMessageObject.messageOwner.reply_markup != null) {
-                TLRPC.ReplyMarkup reply_markup = lastMessageObject.messageOwner.reply_markup;
+            TL_keyboard.KeyboardInlineButton copybutton = null;
+            TL_keyboard.TL_inlineButtonTypeCopy copyButtonType = null;
+            if (lastMessageObject != null && lastMessageObject.messageOwner != null && lastMessageObject.messageOwner.reply_markup instanceof TLRPC.TL_replyInlineMarkup) {
+                TLRPC.TL_replyInlineMarkup reply_markup = (TLRPC.TL_replyInlineMarkup) lastMessageObject.messageOwner.reply_markup;
                 for (int i = 0; i < reply_markup.rows.size(); ++i) {
                     for (int j = 0; j < reply_markup.rows.get(i).buttons.size(); ++j) {
-                        if (reply_markup.rows.get(i).buttons.get(j) instanceof TLRPC.TL_keyboardButtonCopy) {
-                            copybutton = (TLRPC.TL_keyboardButtonCopy) reply_markup.rows.get(i).buttons.get(j);
+                        final TL_keyboard.KeyboardInlineButton keyboardButton = reply_markup.rows.get(i).buttons.get(j);
+                        copyButtonType = TLKeyboardHelper.getType(keyboardButton, TL_keyboard.TL_inlineButtonTypeCopy.class);
+                        if (copyButtonType != null) {
+                            copybutton = keyboardButton;
                             break;
                         }
                     }
@@ -5613,7 +5721,7 @@ public class NotificationsController extends BaseController implements Notificat
                 Intent copyIntent = new Intent(ApplicationLoader.applicationContext, CopyCodeReceiver.class);
                 copyIntent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
                 copyIntent.setAction("org.telegram.messenger.ACTION_COPY_CODE");
-                copyIntent.putExtra("text", copybutton.copy_text);
+                copyIntent.putExtra("text", copyButtonType.copy_text);
                 PendingIntent copyPendingIntent = PendingIntent.getBroadcast(ApplicationLoader.applicationContext, internalId, copyIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
                 NotificationCompat.Action copyAction = new NotificationCompat.Action.Builder(R.drawable.msg_copy, copybutton.text, copyPendingIntent)
                         .setShowsUserInterface(false)
@@ -5641,15 +5749,16 @@ public class NotificationsController extends BaseController implements Notificat
             if (!AndroidUtilities.needShowPasscode(false) && !SharedConfig.isWaitingForPasscodeEnter) {
                 if (rows != null) {
                     for (int r = 0, rc = rows.size(); r < rc; r++) {
-                        TLRPC.TL_keyboardButtonRow row = rows.get(r);
+                        TL_keyboard.KeyboardInlineButtonRow row = rows.get(r);
                         for (int c = 0, cc = row.buttons.size(); c < cc; c++) {
-                            TLRPC.KeyboardButton button = row.buttons.get(c);
-                            if (button instanceof TLRPC.TL_keyboardButtonCallback) {
+                            TL_keyboard.KeyboardInlineButton button = row.buttons.get(c);
+                            final TL_keyboard.TL_inlineButtonTypeCallback buttonTypeCallback = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeCallback.class);
+                            if (buttonTypeCallback != null) {
                                 Intent callbackIntent = new Intent(ApplicationLoader.applicationContext, NotificationCallbackReceiver.class);
                                 callbackIntent.putExtra("currentAccount", currentAccount);
                                 callbackIntent.putExtra("did", dialogId);
-                                if (button.data != null) {
-                                    callbackIntent.putExtra("data", button.data);
+                                if (buttonTypeCallback.data != null) {
+                                    callbackIntent.putExtra("data", buttonTypeCallback.data);
                                 }
                                 callbackIntent.putExtra("mid", rowsMid);
                                 builder.addAction(0, button.text, PendingIntent.getBroadcast(ApplicationLoader.applicationContext, lastButtonId++, callbackIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
@@ -5740,7 +5849,7 @@ public class NotificationsController extends BaseController implements Notificat
             StoryNotification notification = storyPushMessages.get(i);
             storiesCount += notification.dateByIds.size();
             hidden |= notification.hidden;
-            TLRPC.User user1 = getMessagesController().getUser(notification.dialogId);
+            TLGen_User user1 = getMessagesController().getUser(notification.dialogId);
             if (user1 == null) {
                 user1 = getMessagesStorage().getUserSync(notification.dialogId);
                 if (user1 != null) {
@@ -5861,8 +5970,8 @@ public class NotificationsController extends BaseController implements Notificat
                     canvas.drawCircle(x + sz * s / 2, y + sz * s / 2, sz * s / 2, paint);
 
                     avatarBitmap.recycle();
-                } else if (obj instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) obj;
+                } else if (obj instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) obj;
                     int[] colors = new int[] {
                         Theme.getColor(Theme.keys_avatar_background[AvatarDrawable.getColorIndex(user.id)]),
                         Theme.getColor(Theme.keys_avatar_background2[AvatarDrawable.getColorIndex(user.id)])
@@ -5891,7 +6000,7 @@ public class NotificationsController extends BaseController implements Notificat
     }
 
     public void playOutChatSound() {
-        if (!inChatSoundEnabled || MediaController.getInstance().isRecordingAudio()) {
+        if (!inChatSoundEnabled || MediaController.getInstance().isCapturingAudio()) {
             return;
         }
         try {
@@ -5949,9 +6058,9 @@ public class NotificationsController extends BaseController implements Notificat
         String prefKey =  NotificationsController.getSharedPrefKey(did, topicId);
         editor.remove("notify2_" + prefKey).remove("custom_" + prefKey);
         getMessagesStorage().setDialogFlags(did, 0);
-        TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(did);
+        TLGen_Dialog dialog = getMessagesController().dialogs_dict.get(did);
         if (dialog != null) {
-            dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+            dialog.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
         }
         editor.commit();
         getNotificationsController().updateServerNotificationsSettings(did, topicId,true);
@@ -5960,7 +6069,7 @@ public class NotificationsController extends BaseController implements Notificat
     public void setDialogNotificationsSettings(long dialog_id, long topicId, int setting) {
         SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
         SharedPreferences.Editor editor = preferences.edit();
-        TLRPC.Dialog dialog = MessagesController.getInstance(UserConfig.selectedAccount).dialogs_dict.get(dialog_id);
+        TLGen_Dialog dialog = MessagesController.getInstance(UserConfig.selectedAccount).dialogs_dict.get(dialog_id);
         if (setting == SETTING_MUTE_UNMUTE) {
             boolean defaultEnabled = isGlobalNotificationsEnabled(dialog_id, false, false);
             if (defaultEnabled) {
@@ -5971,7 +6080,7 @@ public class NotificationsController extends BaseController implements Notificat
             //TODO topic
             getMessagesStorage().setDialogFlags(dialog_id, 0);
             if (dialog != null) {
-                dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+                dialog.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
             }
         } else {
             int untilTime = ConnectionsManager.getInstance(UserConfig.selectedAccount).getCurrentTime();
@@ -5996,7 +6105,7 @@ public class NotificationsController extends BaseController implements Notificat
             NotificationsController.getInstance(UserConfig.selectedAccount).removeNotificationsForDialog(dialog_id);
             MessagesStorage.getInstance(UserConfig.selectedAccount).setDialogFlags(dialog_id, flags);
             if (dialog != null) {
-                dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+                dialog.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
                 dialog.notify_settings.mute_until = untilTime;
             }
         }
@@ -6016,8 +6125,8 @@ public class NotificationsController extends BaseController implements Notificat
             return;
         }
         SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
-        TL_account.updateNotifySettings req = new TL_account.updateNotifySettings();
-        req.settings = new TLRPC.TL_inputPeerNotifySettings();
+        TLMethod_account_updateNotifySettings req = new TLMethod_account_updateNotifySettings();
+        req.settings = new TLGen_InputPeerNotifySettings();
 
         final String key = NotificationsController.getSharedPrefKey(dialogId, topicId);
 
@@ -6046,33 +6155,33 @@ public class NotificationsController extends BaseController implements Notificat
         String soundPath =  preferences.getString("sound_path_" + NotificationsController.getSharedPrefKey(dialogId, topicId), null);
         req.settings.flags |= 8;
         if (soundDocumentId != 0) {
-            TLRPC.TL_notificationSoundRingtone ringtoneSound = new TLRPC.TL_notificationSoundRingtone();
+            TLGen_NotificationSound_notificationSoundRingtone ringtoneSound = new TLGen_NotificationSound_notificationSoundRingtone();
             ringtoneSound.id = soundDocumentId;
             req.settings.sound = ringtoneSound;
         } else if (soundPath != null) {
             if (soundPath.equalsIgnoreCase("NoSound")) {
-                req.settings.sound = new TLRPC.TL_notificationSoundNone();
+                req.settings.sound = new TLGen_NotificationSound_notificationSoundNone();
             } else {
-                TLRPC.TL_notificationSoundLocal localSound = new TLRPC.TL_notificationSoundLocal();
+                TLGen_NotificationSound_notificationSoundLocal localSound = new TLGen_NotificationSound_notificationSoundLocal();
                 localSound.title = preferences.getString("sound_" + NotificationsController.getSharedPrefKey(dialogId, topicId), null);
                 localSound.data = soundPath;
                 req.settings.sound = localSound;
             }
         } else {
-            req.settings.sound = new TLRPC.TL_notificationSoundDefault();
+            req.settings.sound = new TLGen_NotificationSound_notificationSoundDefault();
         }
         if (topicId != 0 && dialogId != getUserConfig().getClientUserId()) {
-            TLRPC.TL_inputNotifyForumTopic topicPeer = new TLRPC.TL_inputNotifyForumTopic();
+            TLGen_InputNotifyPeer_inputNotifyForumTopic topicPeer = new TLGen_InputNotifyPeer_inputNotifyForumTopic();
             topicPeer.peer = getMessagesController().getInputPeer(dialogId);
             topicPeer.top_msg_id = (int) topicId;
             req.peer = topicPeer;
         } else {
             if (ChatObject.isCommunity(currentAccount, dialogId)) {
-                TLRPC.TL_inputNotifyCommunity inputNotifyCommunity = new TLRPC.TL_inputNotifyCommunity();
+                TLGen_InputNotifyPeer_inputNotifyCommunity inputNotifyCommunity = new TLGen_InputNotifyPeer_inputNotifyCommunity();
                 inputNotifyCommunity.community = getMessagesController().getInputChannel(-dialogId);
                 req.peer = inputNotifyCommunity;
             } else {
-                TLRPC.TL_inputNotifyPeer inputNotifyPeer = new TLRPC.TL_inputNotifyPeer();
+                TLGen_InputNotifyPeer_inputNotifyPeer inputNotifyPeer = new TLGen_InputNotifyPeer_inputNotifyPeer();
                 inputNotifyPeer.peer = getMessagesController().getInputPeer(dialogId);
                 req.peer = inputNotifyPeer;
             }
@@ -6093,22 +6202,22 @@ public class NotificationsController extends BaseController implements Notificat
     public void updateServerNotificationsSettings(int type) {
         SharedPreferences preferences = getAccountInstance().getNotificationsSettings();
         if (type == TYPE_REACTIONS_MESSAGES || type == TYPE_REACTIONS_STORIES) {
-            TL_account.setReactionsNotifySettings req = new TL_account.setReactionsNotifySettings();
-            req.settings = new TL_account.TL_reactionsNotifySettings();
+            TLMethod_account_setReactionsNotifySettings req = new TLMethod_account_setReactionsNotifySettings();
+            req.settings = new TLGen_ReactionsNotifySettings();
             if (preferences.getBoolean("EnableReactionsMessages", true)) {
                 req.settings.flags |= 1;
                 if (preferences.getBoolean("EnableReactionsMessagesContacts", false)) {
-                    req.settings.messages_notify_from = new TL_account.TL_reactionNotificationsFromContacts();
+                    req.settings.messages_notify_from = TLGen_ReactionNotificationsFrom.reactionNotificationsFromContacts;
                 } else {
-                    req.settings.messages_notify_from = new TL_account.TL_reactionNotificationsFromAll();
+                    req.settings.messages_notify_from = TLGen_ReactionNotificationsFrom.reactionNotificationsFromAll;
                 }
             }
             if (preferences.getBoolean("EnableReactionsStories", true)) {
                 req.settings.flags |= 2;
                 if (preferences.getBoolean("EnableReactionsStoriesContacts", false)) {
-                    req.settings.stories_notify_from = new TL_account.TL_reactionNotificationsFromContacts();
+                    req.settings.stories_notify_from = TLGen_ReactionNotificationsFrom.reactionNotificationsFromContacts;
                 } else {
-                    req.settings.stories_notify_from = new TL_account.TL_reactionNotificationsFromAll();
+                    req.settings.stories_notify_from = TLGen_ReactionNotificationsFrom.reactionNotificationsFromAll;
                 }
             }
             req.settings.show_previews = preferences.getBoolean("EnableReactionsPreview", true);
@@ -6117,18 +6226,18 @@ public class NotificationsController extends BaseController implements Notificat
             return;
         }
 
-        TL_account.updateNotifySettings req = new TL_account.updateNotifySettings();
-        req.settings = new TLRPC.TL_inputPeerNotifySettings();
+        TLMethod_account_updateNotifySettings req = new TLMethod_account_updateNotifySettings();
+        req.settings = new TLGen_InputPeerNotifySettings();
         req.settings.flags = 5;
         if (type == TYPE_GROUP) {
-            req.peer = new TLRPC.TL_inputNotifyChats();
+            req.peer = new TLGen_InputNotifyPeer_inputNotifyChats();
             req.settings.mute_until = preferences.getInt("EnableGroup2", 0);
             req.settings.show_previews = preferences.getBoolean("EnablePreviewGroup", true);
 
             req.settings.flags |= 8;
             req.settings.sound = getInputSound(preferences, "GroupSound", "GroupSoundDocId", "GroupSoundPath");
         } else if (type == TYPE_PRIVATE || type == TYPE_STORIES) {
-            req.peer = new TLRPC.TL_inputNotifyUsers();
+            req.peer = new TLGen_InputNotifyPeer_inputNotifyUsers();
             req.settings.mute_until = preferences.getInt("EnableAll2", 0);
             req.settings.show_previews = preferences.getBoolean("EnablePreviewAll", true);
 
@@ -6145,7 +6254,7 @@ public class NotificationsController extends BaseController implements Notificat
             req.settings.flags |= 256;
             req.settings.stories_sound = getInputSound(preferences, "StoriesSound", "StoriesSoundDocId", "StoriesSoundPath");
         } else {
-            req.peer = new TLRPC.TL_inputNotifyBroadcasts();
+            req.peer = new TLGen_InputNotifyPeer_inputNotifyBroadcasts();
             req.settings.mute_until = preferences.getInt("EnableChannel2", 0);
             req.settings.show_previews = preferences.getBoolean("EnablePreviewChannel", true);
 
@@ -6156,24 +6265,24 @@ public class NotificationsController extends BaseController implements Notificat
         getConnectionsManager().sendRequest(req, (response, error) -> { });
     }
 
-    private TLRPC.NotificationSound getInputSound(SharedPreferences preferences, String namePref, String docPref, String pathPref) {
+    private TLGen_NotificationSound getInputSound(SharedPreferences preferences, String namePref, String docPref, String pathPref) {
         long soundDocumentId = preferences.getLong(docPref, 0);
         String soundPath =  preferences.getString(pathPref, "NoSound");
         if (soundDocumentId != 0) {
-            TLRPC.TL_notificationSoundRingtone ringtoneSound = new TLRPC.TL_notificationSoundRingtone();
+            TLGen_NotificationSound_notificationSoundRingtone ringtoneSound = new TLGen_NotificationSound_notificationSoundRingtone();
             ringtoneSound.id = soundDocumentId;
             return ringtoneSound;
         } else if (soundPath != null) {
             if (soundPath.equalsIgnoreCase("NoSound")) {
-                return new TLRPC.TL_notificationSoundNone();
+                return new TLGen_NotificationSound_notificationSoundNone();
             } else {
-                TLRPC.TL_notificationSoundLocal localSound = new TLRPC.TL_notificationSoundLocal();
+                TLGen_NotificationSound_notificationSoundLocal localSound = new TLGen_NotificationSound_notificationSoundLocal();
                 localSound.title = preferences.getString(namePref, null);
                 localSound.data = soundPath;
                 return localSound;
             }
         } else {
-            return new TLRPC.TL_notificationSoundDefault();
+            return new TLGen_NotificationSound_notificationSoundDefault();
         }
     }
 
@@ -6195,7 +6304,7 @@ public class NotificationsController extends BaseController implements Notificat
                     type = TYPE_GROUP;
                 }
             } else {
-                TLRPC.Chat chat = getMessagesController().getChat(-dialogId);
+                TLGen_Chat chat = getMessagesController().getChat(-dialogId);
                 if (ChatObject.isChannel(chat) && !chat.megagroup) {
                     type = TYPE_CHANNEL;
                 } else {
@@ -6253,9 +6362,9 @@ public class NotificationsController extends BaseController implements Notificat
             }
             if (topicId == 0) {
                 getMessagesStorage().setDialogFlags(dialog_id, 0);
-                TLRPC.Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
+                TLGen_Dialog dialog = getMessagesController().dialogs_dict.get(dialog_id);
                 if (dialog != null) {
-                    dialog.notify_settings = new TLRPC.TL_peerNotifySettings();
+                    dialog.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
                 }
             }
             editor.apply();
@@ -6383,7 +6492,7 @@ public class NotificationsController extends BaseController implements Notificat
         }
     }
 
-    private String getTitle(TLRPC.Chat chat) {
+    private String getTitle(TLGen_Chat chat) {
         if (chat == null) {
             return null;
         }

@@ -35,13 +35,13 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_forum;
 import org.telegram.tgnet.tl.TL_stars;
-import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell2;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -149,7 +149,7 @@ public class TopicCreateFragment extends BaseFragment {
                     progressDialog.showDelayed(500);
                     created = true;
 
-                    TL_forum.TL_messages_createForumTopic reqSend = new TL_forum.TL_messages_createForumTopic();
+                    TLMethod_messages_createForumTopic reqSend = new TLMethod_messages_createForumTopic();
 
                     reqSend.peer = getMessagesController().getInputPeer(dialogId);
                     reqSend.title = topicName;
@@ -164,11 +164,11 @@ public class TopicCreateFragment extends BaseFragment {
 
                     ConnectionsManager.getInstance(currentAccount).sendRequest(reqSend, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                         if (response != null) {
-                            TLRPC.Updates updates = (TLRPC.Updates) response;
+                            TLGen_Updates updates = (TLGen_Updates) response;
                             for (int i = 0; i < updates.updates.size(); i++) {
-                                if (updates.updates.get(i) instanceof TL_update.TL_updateMessageID) {
-                                    TL_update.TL_updateMessageID updateMessageID = (TL_update.TL_updateMessageID) updates.updates.get(i);
-                                    TLRPC.TL_messageActionTopicCreate actionMessage = new TLRPC.TL_messageActionTopicCreate();
+                                if (updates.updates.get(i) instanceof TLGen_Update_updateMessageID) {
+                                    TLGen_Update_updateMessageID updateMessageID = (TLGen_Update_updateMessageID) updates.updates.get(i);
+                                    TLGen_MessageAction_messageActionTopicCreate actionMessage = new TLGen_MessageAction_messageActionTopicCreate();
                                     actionMessage.title = topicName;
                                     TLRPC.TL_messageService message = new TLRPC.TL_messageService();
                                     message.action = actionMessage;
@@ -179,7 +179,7 @@ public class TopicCreateFragment extends BaseFragment {
 
                                     ArrayList<MessageObject> messageObjects = new ArrayList<>();
                                     messageObjects.add(new MessageObject(currentAccount, message, false, false));
-                                    TLRPC.Chat chatLocal = getMessagesController().getChat(-dialogId);
+                                    TLGen_Chat chatLocal = getMessagesController().getChat(-dialogId);
                                     TLRPC.TL_forumTopic forumTopic = new TLRPC.TL_forumTopic();
                                     forumTopic.id = updateMessageID.id;
                                     if (selectedEmojiDocumentId != 0) {
@@ -193,7 +193,7 @@ public class TopicCreateFragment extends BaseFragment {
                                     forumTopic.top_message = message.id;
                                     forumTopic.topMessage = message;
                                     forumTopic.from_id = getMessagesController().getPeer(getUserConfig().clientUserId);
-                                    forumTopic.notify_settings = new TLRPC.TL_peerNotifySettings();
+                                    forumTopic.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
                                     forumTopic.icon_color = iconColor;
 
                                     if (openInChatActivity != null) {
@@ -249,7 +249,7 @@ public class TopicCreateFragment extends BaseFragment {
                         return;
                     }
                     if (!topicForEdit.title.equals(topicName) || topicForEdit.icon_emoji_id != selectedEmojiDocumentId) {
-                        TL_forum.TL_messages_editForumTopic editForumRequest = new TL_forum.TL_messages_editForumTopic();
+                        TLMethod_messages_editForumTopic editForumRequest = new TLMethod_messages_editForumTopic();
                         editForumRequest.peer = getMessagesController().getInputPeer(dialogId);
                         editForumRequest.topic_id = topicForEdit.id;
                         if (!topicForEdit.title.equals(topicName)) {
@@ -269,7 +269,7 @@ public class TopicCreateFragment extends BaseFragment {
                         });
                     }
                     if (checkBoxCell != null && topicForEdit.id == 1 && !checkBoxCell.isChecked() != topicForEdit.hidden) {
-                        TL_forum.TL_messages_editForumTopic editForumRequest = new TL_forum.TL_messages_editForumTopic();
+                        TLMethod_messages_editForumTopic editForumRequest = new TLMethod_messages_editForumTopic();
                         editForumRequest.peer = getMessagesController().getInputPeer(dialogId);
                         editForumRequest.topic_id = topicForEdit.id;
                         editForumRequest.hidden = !checkBoxCell.isChecked();
@@ -299,7 +299,7 @@ public class TopicCreateFragment extends BaseFragment {
         } else {
             actionBar.createMenu().addItem(EDIT_ID, R.drawable.ic_ab_done);
         }
-        actionBar.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(actionBar, Theme.key_windowBackgroundGray, getResourceProvider());
         actionBar.setCastShadows(false);
 
         FrameLayout contentView = new SizeNotifierFrameLayout(context) {
@@ -319,7 +319,7 @@ public class TopicCreateFragment extends BaseFragment {
             }
         };
         fragmentView = contentView;
-        contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundGray, getResourceProvider());
 
         LinearLayout linearLayout = new LinearLayout(context);
         linearLayout.setOrientation(LinearLayout.VERTICAL);
@@ -336,8 +336,8 @@ public class TopicCreateFragment extends BaseFragment {
 
         editTextBoldCursor = new EditTextBoldCursor(context);
         editTextBoldCursor.setHintText(LocaleController.getString(R.string.EnterTopicName));
-        editTextBoldCursor.setHintColor(getThemedColor(Theme.key_chat_messagePanelHint));
-        editTextBoldCursor.setTextColor(getThemedColor(Theme.key_chat_messagePanelText));
+        ThemeBind.editHintColor(editTextBoldCursor, Theme.key_chat_messagePanelHint, getResourceProvider());
+        ThemeBind.textColor(editTextBoldCursor, Theme.key_chat_messagePanelText, getResourceProvider());
         editTextBoldCursor.setPadding(dp(0), editTextBoldCursor.getPaddingTop(), dp(0), editTextBoldCursor.getPaddingBottom());
         editTextBoldCursor.setBackground(null);
         editTextBoldCursor.setSingleLine(true);
@@ -442,7 +442,7 @@ public class TopicCreateFragment extends BaseFragment {
         topView.setOrientation(LinearLayout.VERTICAL);
         topView.addView(headerCell);
         topView.addView(editTextContainer);
-        topView.setBackground(Theme.createRoundRectDrawableShadowed(dp(16), getThemedColor(Theme.key_windowBackgroundWhite)));
+        ThemeBind.fillBackground(topView, Theme.createRoundRectDrawableShadowed(dp(16), getThemedColor(Theme.key_windowBackgroundWhite)), ThemeBind.of(Theme.key_windowBackgroundWhite), getResourceProvider());
         linearLayout.addView(topView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 9, 1, 9, 0));
 
 
@@ -504,7 +504,7 @@ public class TopicCreateFragment extends BaseFragment {
         } else {
             ImageView imageView = new ImageView(context);
             imageView.setImageResource(R.drawable.msg_filled_general);
-            imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_chat_inMenu), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(imageView, Theme.key_chat_inMenu, getResourceProvider(), PorterDuff.Mode.MULTIPLY);
             iconContainer.addView(imageView, LayoutHelper.createFrame(22, 22, Gravity.CENTER));
 
             emojiContainer.addView(
@@ -513,12 +513,12 @@ public class TopicCreateFragment extends BaseFragment {
             );
 
             FrameLayout checkBoxCellContainer = new FrameLayout(context);
-            checkBoxCellContainer.setBackground(Theme.createRoundRectDrawableShadowed(dp(16), getThemedColor(Theme.key_windowBackgroundWhite)));
+            ThemeBind.fillBackground(checkBoxCellContainer, Theme.createRoundRectDrawableShadowed(dp(16), getThemedColor(Theme.key_windowBackgroundWhite)), ThemeBind.of(Theme.key_windowBackgroundWhite), getResourceProvider());
 
             checkBoxCell = new TextCheckCell2(context);
             checkBoxCell.getCheckBox().setDrawIconType(0);
             checkBoxCell.setTextAndCheck(LocaleController.getString(R.string.EditTopicHide), !topicForEdit.hidden, false);
-            checkBoxCell.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector), 16, 16));
+            ThemeBind.selectorBackground(checkBoxCell, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector), 16, 16), ThemeBind.of(Theme.key_windowBackgroundWhite), ThemeBind.of(Theme.key_listSelector), getResourceProvider());
             checkBoxCell.setOnClickListener(e -> {
                 checkBoxCell.setChecked(!checkBoxCell.isChecked());
             });

@@ -16,6 +16,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.net.Uri;
@@ -43,6 +44,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ImageLocation;
@@ -58,12 +60,13 @@ import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Business.BusinessChatbotController;
 import org.telegram.ui.Business.ChatbotSheet;
@@ -87,8 +90,10 @@ import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.URLSpanNoUnderline;
 import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.Components.voip.CellFlickerDrawable;
+import org.telegram.utils.glass.BaseFragmentSimpleGlass;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Objects;
 
 public class SessionsActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
@@ -103,8 +108,8 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 
     private ArrayList<TLObject> sessions = new ArrayList<>();
     private ArrayList<TLObject> passwordSessions = new ArrayList<>();
-    private ArrayList<TL_account.TL_connectedBot> bots = new ArrayList<>();
-    private TLRPC.TL_authorization currentSession;
+    private ArrayList<TLGen_ConnectedBot> bots = new ArrayList<>();
+    private TLGen_Authorization currentSession;
     private boolean loading;
     private UndoView undoView;
 //    private RecyclerItemsEnterAnimator itemsEnterAnimator;
@@ -166,7 +171,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 }
             });
         }
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.newSessionReceived);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.newSessionReceived);
         return true;
     }
 
@@ -192,18 +197,23 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         globalFlickerLoadingView = new FlickerLoadingView(context);
         globalFlickerLoadingView.setIsSingleCell(true);
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
         if (currentType == 0) {
-            actionBar.setTitle(getString(R.string.Devices));
+            simpleActionBar.setTitle(getString(R.string.Devices));
         } else {
-            actionBar.setTitle(getString(R.string.WebSessionsTitle));
+            simpleActionBar.setTitle(getString(R.string.WebSessionsTitle));
         }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -212,18 +222,16 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             }
         });
         if (parentLayout != null && parentLayout.isRightLayout()) {
-            actionBar.setBackButtonImage(R.drawable.ic_ab_close);
+            simpleActionBar.setBackButtonImage(R.drawable.ic_ab_close);
         }
 
         listAdapter = new ListAdapter(context);
 
         fragmentView = new FrameLayout(context);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         emptyView = new EmptyTextProgressView(context);
         emptyView.showProgress();
-        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
 
         listView = new RecyclerListView(context) {
             @Override
@@ -235,22 +243,23 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             }
         };
         listView.setSections();
-        actionBar.setAdaptiveBackground(listView);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false) {
             @Override
             public boolean supportsPredictiveItemAnimations() {
                 return true;
             }
         });
+        listView.setSectionsDrawBackground(true);
         listView.setVerticalScrollBarEnabled(false);
         listView.setEmptyView(emptyView);
         listView.setAnimateEmptyView(true, RecyclerListView.EMPTY_VIEW_ANIMATION_TYPE_ALPHA);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.CENTER));
         listView.setAdapter(listAdapter);
         DefaultItemAnimator itemAnimator = new DefaultItemAnimator();
-        itemAnimator.setDurations(150);
-        itemAnimator.setMoveInterpolator(CubicBezierInterpolator.DEFAULT);
-        itemAnimator.setTranslationInterpolator(CubicBezierInterpolator.DEFAULT);
+        itemAnimator.setDurations(350);
+        itemAnimator.setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT);
+        itemAnimator.setDelayAnimations(false);
         listView.setItemAnimator(itemAnimator);
         listView.setOnItemClickListener((view, position) -> {
             if (position == ttlRow) {
@@ -302,7 +311,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                             value = 365;
                         }
 
-                        final TL_account.setAuthorizationTTL req = new TL_account.setAuthorizationTTL();
+                        final TLMethod_account_setAuthorizationTTL req = new TLMethod_account_setAuthorizationTTL();
                         req.authorization_ttl_days = value;
                         ttlDays = value;
                         if (listAdapter != null) {
@@ -321,8 +330,8 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 }
                 if (bots != null && !bots.isEmpty()) {
                     SpannableStringBuilder chatbots = new SpannableStringBuilder();
-                    for (final TL_account.TL_connectedBot bot : bots) {
-                        final TLRPC.User botUser = MessagesController.getInstance(currentAccount).getUser(bot.bot_id);
+                    for (final TLGen_ConnectedBot bot : bots) {
+                        final TLGen_User botUser = MessagesController.getInstance(currentAccount).getUser(bot.bot_id);
                         if (botUser == null) continue;
                         final String username = UserObject.getPublicUsername(botUser);
                         if (!TextUtils.isEmpty(username)) {
@@ -343,22 +352,22 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                         getString(R.string.Terminate),
                         alsoTerminate -> {
                             if (alsoTerminate != null && alsoTerminate && bots != null && !bots.isEmpty()) {
-                                final TL_account.updateConnectedBot req = new TL_account.updateConnectedBot();
+                                final TLMethod_account_updateConnectedBot req = new TLMethod_account_updateConnectedBot();
                                 req.bot = MessagesController.getInstance(currentAccount).getInputUser(bots.get(0).bot_id);
                                 req.deleted = true;
-                                req.recipients = new TL_account.TL_inputBusinessBotRecipients();
+                                req.recipients = new TLGen_InputBusinessBotRecipients();
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
                                     AndroidUtilities.runOnUIThread(() -> {
                                         BusinessChatbotController.getInstance(currentAccount).invalidate(true);
                                     });
                                 });
                             }
-                            ConnectionsManager.getInstance(currentAccount).sendRequest(new TLRPC.TL_auth_resetAuthorizations(), (response, error) -> {
+                            ConnectionsManager.getInstance(currentAccount).sendRequest(new TLMethod_auth_resetAuthorizations(), (response, error) -> {
                                 AndroidUtilities.runOnUIThread(() -> {
                                     if (getParentActivity() == null) {
                                         return;
                                     }
-                                    if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                                    if (error == null && TLGen_Bool.boolTrue.is(response)) {
                                         BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllSessionsTerminated)).show();
                                         loadSessions(false);
                                     }
@@ -393,12 +402,12 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 }
                 builder.setPositiveButton(buttonText, (dialogInterface, i) -> {
                     if (currentType == 0) {
-                        ConnectionsManager.getInstance(currentAccount).sendRequest(new TLRPC.TL_auth_resetAuthorizations(), (response, error) -> {
+                        ConnectionsManager.getInstance(currentAccount).sendRequest(new TLMethod_auth_resetAuthorizations(), (response, error) -> {
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (getParentActivity() == null) {
                                     return;
                                 }
-                                if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                                if (error == null && TLGen_Bool.boolTrue.is(response)) {
                                     BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllSessionsTerminated)).show();
                                     loadSessions(false);
                                 }
@@ -416,12 +425,12 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                             }
                         });
                     } else {
-                        TL_account.resetWebAuthorizations req = new TL_account.resetWebAuthorizations();
+                        TLMethod_account_resetWebAuthorizations req = new TLMethod_account_resetWebAuthorizations();
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             if (getParentActivity() == null) {
                                 return;
                             }
-                            if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                            if (error == null && TLGen_Bool.boolTrue.is(response)) {
                                 BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.contact_check, getString(R.string.AllWebSessionsTerminated)).show();
                             } else {
                                 BulletinFactory.of(SessionsActivity.this).createSimpleBulletin(R.raw.error, getString(R.string.UnknownError)).show();
@@ -435,13 +444,13 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    ThemeBind.textColor(button, Theme.key_text_RedBold);
                 }
             } else if (position >= botSessionsStartRow && position < botSessionsEndRow) {
                 if (getParentActivity() == null) return;
                 if (bots == null || bots.isEmpty()) return;
                 final int index = position - botSessionsStartRow;
-                final TL_account.TL_connectedBot bot = bots.get(index);
+                final TLGen_ConnectedBot bot = bots.get(index);
                 new ChatbotSheet(getContext(), bot, () -> {
                     bots.remove(index);
                     updateRows();
@@ -454,15 +463,15 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                     return;
                 }
                 if (currentType == 0) {
-                    final TLRPC.TL_authorization authorization;
+                    final TLGen_Authorization authorization;
                     boolean isCurrentSession = false;
                     if (position == currentSessionRow) {
                         authorization = currentSession;
                         isCurrentSession = true;
                     } else if (position >= otherSessionsStartRow && position < otherSessionsEndRow) {
-                        authorization = (TLRPC.TL_authorization) sessions.get(position - otherSessionsStartRow);
+                        authorization = (TLGen_Authorization) sessions.get(position - otherSessionsStartRow);
                     } else {
-                        authorization = (TLRPC.TL_authorization) passwordSessions.get(position - passwordSessionsStartRow);
+                        authorization = (TLGen_Authorization) passwordSessions.get(position - passwordSessionsStartRow);
                     }
                     showSessionBottomSheet(authorization, isCurrentSession);
                     return;
@@ -475,7 +484,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                     builder.setTitle(getString(R.string.AreYouSureSessionTitle));
                     buttonText = getString(R.string.Terminate);
                 } else {
-                    final TLRPC.TL_webAuthorization authorization = (TLRPC.TL_webAuthorization) sessions.get(position - otherSessionsStartRow);
+                    final TLGen_WebAuthorization authorization = (TLGen_WebAuthorization) sessions.get(position - otherSessionsStartRow);
 
                     builder.setMessage(LocaleController.formatString("TerminateWebSessionText", R.string.TerminateWebSessionText, authorization.domain));
                     builder.setTitle(getString(R.string.TerminateWebSessionTitle));
@@ -483,7 +492,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 
                     FrameLayout frameLayout1 = new FrameLayout(getParentActivity());
 
-                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(authorization.bot_id);
+                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(authorization.bot_id);
                     String name;
                     if (user != null) {
                         name = UserObject.getFirstName(user);
@@ -516,13 +525,13 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                     progressDialog.show();
 
                     if (currentType == 0) {
-                        final TLRPC.TL_authorization authorization;
+                        final TLGen_Authorization authorization;
                         if (position >= otherSessionsStartRow && position < otherSessionsEndRow) {
-                            authorization = (TLRPC.TL_authorization) sessions.get(position - otherSessionsStartRow);
+                            authorization = (TLGen_Authorization) sessions.get(position - otherSessionsStartRow);
                         } else {
-                            authorization = (TLRPC.TL_authorization) passwordSessions.get(position - passwordSessionsStartRow);
+                            authorization = (TLGen_Authorization) passwordSessions.get(position - passwordSessionsStartRow);
                         }
-                        TL_account.resetAuthorization req = new TL_account.resetAuthorization();
+                        TLMethod_account_resetAuthorization req = new TLMethod_account_resetAuthorization();
                         req.hash = authorization.hash;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             try {
@@ -540,8 +549,8 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                             }
                         }));
                     } else {
-                        final TLRPC.TL_webAuthorization authorization = (TLRPC.TL_webAuthorization) sessions.get(position - otherSessionsStartRow);
-                        TL_account.resetWebAuthorization req = new TL_account.resetWebAuthorization();
+                        final TLGen_WebAuthorization authorization = (TLGen_WebAuthorization) sessions.get(position - otherSessionsStartRow);
+                        TLMethod_account_resetWebAuthorization req = new TLMethod_account_resetWebAuthorization();
                         req.hash = authorization.hash;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             try {
@@ -567,7 +576,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    ThemeBind.textColor(button, Theme.key_text_RedBold);
                 }
             }
         });
@@ -577,8 +586,8 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 @Override
                 public void hide(boolean apply, int animated) {
                     if (!apply && getCurrentInfoObject() != null) {
-                        TLRPC.TL_authorization authorization = (TLRPC.TL_authorization) getCurrentInfoObject();
-                        TL_account.resetAuthorization req = new TL_account.resetAuthorization();
+                        TLGen_Authorization authorization = (TLGen_Authorization) getCurrentInfoObject();
+                        TLMethod_account_resetAuthorization req = new TLMethod_account_resetAuthorization();
                         req.hash = authorization.hash;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             if (error == null) {
@@ -599,18 +608,23 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         }
 
         updateRows();
+
         return fragmentView;
     }
 
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
 
-    private void showSessionBottomSheet(TLRPC.TL_authorization authorization, boolean isCurrentSession) {
+    private void showSessionBottomSheet(TLGen_Authorization authorization, boolean isCurrentSession) {
         if (authorization == null) {
             return;
         }
         final SessionBottomSheet bottomSheet = new SessionBottomSheet(this, authorization, isCurrentSession, new SessionBottomSheet.Callback() {
             @Override
-            public void onSessionTerminated(TLRPC.TL_authorization authorization) {
-                TL_account.resetAuthorization req = new TL_account.resetAuthorization();
+            public void onSessionTerminated(TLGen_Authorization authorization) {
+                TLMethod_account_resetAuthorization req = new TLMethod_account_resetAuthorization();
                 req.hash = authorization.hash;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                     if (error == null) {
@@ -665,16 +679,16 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             loading = true;
         }
         if (currentType == 0) {
-            TL_account.getAuthorizations req = new TL_account.getAuthorizations();
+            TLMethod_account_getAuthorizations req = new TLMethod_account_getAuthorizations();
             int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 loading = false;
                 int oldItemsCount = listAdapter != null ? listAdapter.getItemCount() : 0;
                 if (error == null) {
                     sessions.clear();
                     passwordSessions.clear();
-                    TL_account.authorizations res = (TL_account.authorizations) response;
+                    TLGen_account_Authorizations res = (TLGen_account_Authorizations) response;
                     for (int a = 0, N = res.authorizations.size(); a < N; a++) {
-                        TLRPC.TL_authorization authorization = res.authorizations.get(a);
+                        TLGen_Authorization authorization = res.authorizations.get(a);
                         if ((authorization.flags & 1) != 0) {
                             currentSession = authorization;
                         } else if (authorization.password_pending) {
@@ -707,12 +721,12 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             }));
             ConnectionsManager.getInstance(currentAccount).bindRequestToGuid(reqId, classGuid);
         } else {
-            TL_account.getWebAuthorizations req = new TL_account.getWebAuthorizations();
+            TLMethod_account_getWebAuthorizations req = new TLMethod_account_getWebAuthorizations();
             int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 loading = false;
                 if (error == null) {
                     sessions.clear();
-                    TL_account.webAuthorizations res = (TL_account.webAuthorizations) response;
+                    TLGen_account_WebAuthorizations res = (TLGen_account_WebAuthorizations) response;
                     MessagesController.getInstance(currentAccount).putUsers(res.users, false);
                     sessions.addAll(res.authorizations);
                     updateRows();
@@ -735,6 +749,32 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             }));
             ConnectionsManager.getInstance(currentAccount).bindRequestToGuid(reqId, classGuid);
         }
+    }
+
+    private static TLGen_Authorization createLocalSession() {
+        final TLGen_Authorization session = new TLGen_Authorization();
+        session.flags = 1;
+        session.current = true;
+        session.platform = "Android";
+        session.device_model = Build.MANUFACTURER + " " + Build.MODEL;
+        session.system_version = "SDK " + Build.VERSION.SDK_INT;
+        session.app_name = "Telegram Android";
+        session.app_version = "";
+        try {
+            final PackageInfo pInfo = ApplicationLoader.applicationContext.getPackageManager().getPackageInfo(ApplicationLoader.applicationContext.getPackageName(), 0);
+            session.app_version = pInfo.versionName + " (" + pInfo.versionCode + ")";
+            if (BuildVars.DEBUG_PRIVATE_VERSION) {
+                session.app_version += " pbeta";
+            } else if (BuildVars.DEBUG_VERSION) {
+                session.app_version += " beta";
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+        session.country = "";
+        session.region = "";
+        session.ip = "";
+        return session;
     }
 
     private void updateRows() {
@@ -760,7 +800,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         ttlRow = -1;
         ttlDivideRow = -1;
 
-        if (currentType == 0 && getMessagesController().qrLoginCamera) {
+        if (currentType == 0 && getMessagesController().config.qrLoginCamera.get()) {
             qrCodeRow = rowCount++;
             qrCodeDividerRow = rowCount++;
         }
@@ -956,17 +996,13 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 default:
                     SessionCell sessionCell = (SessionCell) holder.itemView;
                     if (position == currentSessionRow) {
-                        if (currentSession == null) {
-                            sessionCell.showStub(globalFlickerLoadingView);
-                        } else {
-                            sessionCell.setSession(currentSession, !sessions.isEmpty() || !passwordSessions.isEmpty() || qrCodeRow != -1);
-                        }
+                        sessionCell.setSession(currentSession != null ? currentSession : createLocalSession(), !sessions.isEmpty() || !passwordSessions.isEmpty() || qrCodeRow != -1);
                     } else if (position >= otherSessionsStartRow && position < otherSessionsEndRow) {
                         sessionCell.setSession(sessions.get(position - otherSessionsStartRow), position != otherSessionsEndRow - 1);
                     } else if (position >= botSessionsStartRow && position < botSessionsEndRow) {
                         final int index = position - botSessionsStartRow;
                         if (bots == null || index < 0 || index >= bots.size()) return;
-                        final TL_account.TL_connectedBot bot = bots.get(index);
+                        final TLGen_ConnectedBot bot = bots.get(index);
                         sessionCell.setSession(bot, position != botSessionsEndRow - 1 && position != otherSessionsEndRow - 1);
                     } else if (position >= passwordSessionsStartRow && position < passwordSessionsEndRow) {
                         sessionCell.setSession(passwordSessions.get(position - passwordSessionsStartRow), position != passwordSessionsEndRow - 1);
@@ -1003,20 +1039,20 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 return Objects.hash(0, 11);
             } else if (position >= otherSessionsStartRow && position < otherSessionsEndRow) {
                 TLObject session = sessions.get(position - otherSessionsStartRow);
-                if (session instanceof TLRPC.TL_authorization) {
-                    return Objects.hash(1, ((TLRPC.TL_authorization) session).hash);
-                } else if (session instanceof TLRPC.TL_webAuthorization) {
-                    return Objects.hash(1, ((TLRPC.TL_webAuthorization) session).hash);
+                if (session instanceof TLGen_Authorization) {
+                    return Objects.hash(1, ((TLGen_Authorization) session).hash);
+                } else if (session instanceof TLGen_WebAuthorization) {
+                    return Objects.hash(1, ((TLGen_WebAuthorization) session).hash);
                 }
             } else if (position >= botSessionsStartRow && position < botSessionsEndRow) {
-                TL_account.TL_connectedBot bot = bots.get(position - botSessionsStartRow);
+                TLGen_ConnectedBot bot = bots.get(position - botSessionsStartRow);
                 return Objects.hash(3, bot.bot_id);
             } else if (position >= passwordSessionsStartRow && position < passwordSessionsEndRow) {
                 TLObject session = passwordSessions.get(position - passwordSessionsStartRow);
-                if (session instanceof TLRPC.TL_authorization) {
-                    return Objects.hash(2, ((TLRPC.TL_authorization) session).hash);
-                } else if (session instanceof TLRPC.TL_webAuthorization) {
-                    return Objects.hash(2, ((TLRPC.TL_webAuthorization) session).hash);
+                if (session instanceof TLGen_Authorization) {
+                    return Objects.hash(2, ((TLGen_Authorization) session).hash);
+                } else if (session instanceof TLGen_WebAuthorization) {
+                    return Objects.hash(2, ((TLGen_WebAuthorization) session).hash);
                 }
             } else if (position == qrCodeRow) {
                 return Objects.hash(0, 12);
@@ -1045,7 +1081,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         }
     }
 
-    private class ScanQRCodeView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+    private class ScanQRCodeView extends FrameLayout implements Theme.Colorable, NotificationCenter.NotificationCenterDelegate {
 
         BackupImageView imageView;
         TextView textView;
@@ -1085,10 +1121,10 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             textView = new LinkSpanDrawable.LinksTextView(context);
             addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 36, 152, 36, 0));
             textView.setGravity(Gravity.CENTER_HORIZONTAL);
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            textView.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText));
-            textView.setHighlightColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkSelection));
+            ThemeBind.linkTextColor(textView, Theme.key_windowBackgroundWhiteLinkText);
+            ThemeBind.highlightColor(textView, Theme.key_windowBackgroundWhiteLinkSelection);
 
             String text = getString(R.string.AuthAnotherClientInfo4);
             SpannableStringBuilder spanned = new SpannableStringBuilder(text);
@@ -1138,7 +1174,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
             spannableStringBuilder.setSpan(new ColoredImageSpan(ContextCompat.getDrawable(getContext(), R.drawable.msg_mini_qr)), 0, 1, 0);
             buttonTextView.setText(spannableStringBuilder);
 
-            buttonTextView.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            ThemeBind.textColor(buttonTextView, Theme.key_featuredStickers_buttonText);
             buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)));
 
             buttonTextView.setOnClickListener(view -> {
@@ -1165,7 +1201,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             setSticker();
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.diceStickersDidLoad);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.diceStickersDidLoad);
         }
 
         @Override
@@ -1214,7 +1250,26 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                 MediaDataController.getInstance(currentAccount).loadStickersByEmojiOrName(AndroidUtilities.STICKERS_PLACEHOLDER_PACK_NAME, false, set == null);
             }
         }
-    }
+    
+        private int lastButtonColor, lastButtonPressedColor;
+
+        @Override
+        public void updateColors() {
+            try {
+                final int color = Theme.getColor(Theme.key_featuredStickers_addButton);
+                final int pressedColor = Theme.getColor(Theme.key_featuredStickers_addButtonPressed);
+                if (buttonTextView != null && (color != lastButtonColor || pressedColor != lastButtonPressedColor)) {
+                    lastButtonColor = color;
+                    lastButtonPressedColor = pressedColor;
+                    buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(24), color, pressedColor));
+                }
+                invalidate();
+        
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+}
 
     private void openCameraScanActivity() {
         CameraScanActivity.showAsSheet(SessionsActivity.this, false, CameraScanActivity.TYPE_QR_LOGIN, new CameraScanActivity.CameraScanActivityDelegate() {
@@ -1224,9 +1279,9 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
 
             @Override
             public void didFindQr(String link) {
-                if (response instanceof TLRPC.TL_authorization) {
-                    TLRPC.TL_authorization authorization = (TLRPC.TL_authorization) response;
-                    if (((TLRPC.TL_authorization) response).password_pending) {
+                if (response instanceof TLGen_Authorization) {
+                    TLGen_Authorization authorization = (TLGen_Authorization) response;
+                    if (((TLGen_Authorization) response).password_pending) {
                         passwordSessions.add(0, authorization);
                         repeatLoad = 4;
                         loadSessions(false);
@@ -1259,7 +1314,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                         code = code.replaceAll("\\/", "_");
                         code = code.replaceAll("\\+", "-");
                         byte[] token = Base64.decode(code, Base64.URL_SAFE);
-                        TLRPC.TL_auth_acceptLoginToken req = new TLRPC.TL_auth_acceptLoginToken();
+                        TLMethod_auth_acceptLoginToken req = new TLMethod_auth_acceptLoginToken();
                         req.token = token;
                         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                             this.response = response;
@@ -1284,41 +1339,21 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, HeaderCell.class, SessionCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundGray));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_PROGRESSBAR, null, null, null, null, Theme.key_progressCircle));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_text_RedRegular));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText4));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HeaderCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueHeader));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{SessionCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{SessionCell.class}, new String[]{"onlineTextView"}, null, null, null, Theme.key_windowBackgroundWhiteValueText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{SessionCell.class}, new String[]{"onlineTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText3));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{SessionCell.class}, new String[]{"detailTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{SessionCell.class}, new String[]{"detailExTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText3));
 
-        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_undo_background));
         themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoImageView"}, null, null, null, Theme.key_text_RedRegular));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"undoTextView"}, null, null, null, Theme.key_text_RedRegular));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"infoTextView"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"textPaint"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, 0, new Class[]{UndoView.class}, new String[]{"progressPaint"}, null, null, null, Theme.key_undo_infoColor));
-        themeDescriptions.add(new ThemeDescription(undoView, ThemeDescription.FLAG_IMAGECOLOR, new Class[]{UndoView.class}, new String[]{"leftImageView"}, null, null, null, Theme.key_undo_infoColor));
 
         return themeDescriptions;
     }
@@ -1344,7 +1379,7 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
                             }
                         })
                         .setNegativeButton(getString(R.string.ContactsPermissionAlertNotNow), null)
-                        .setTopAnimation(R.raw.permission_request_camera, 72, false, Theme.getColor(Theme.key_dialogTopBackground))
+                        .setTopAnimation(R.raw.permission_request_camera, 72, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null)
                         .show();
             }
         }
@@ -1369,12 +1404,31 @@ public class SessionsActivity extends BaseFragment implements NotificationCenter
     public boolean isSupportEdgeToEdge() {
         return true;
     }
+
     @Override
     public void onInsets(int left, int top, int right, int bottom) {
-        listView.setPadding(0, 0, 0, bottom);
-        listView.setClipToPadding(false);
         if (undoView != null) {
             undoView.setTranslationY(-bottom);
         }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_undo_infoColor);
+        keys.add(Theme.key_text_RedRegular);
+        keys.add(Theme.key_undo_background);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText3);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueHeader);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_windowBackgroundGrayShadow);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

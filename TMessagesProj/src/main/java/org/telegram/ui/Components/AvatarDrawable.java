@@ -37,8 +37,9 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 
 import java.util.ArrayList;
 
@@ -132,15 +133,15 @@ public class AvatarDrawable extends Drawable {
         namePaint.setTextSize(dp(18));
     }
 
-    public AvatarDrawable(TLRPC.User user) {
+    public AvatarDrawable(TLGen_User user) {
         this(user, false);
     }
 
-    public AvatarDrawable(TLRPC.Chat chat) {
+    public AvatarDrawable(TLGen_Chat chat) {
         this(chat, false);
     }
 
-    public AvatarDrawable(TLRPC.User user, boolean profile) {
+    public AvatarDrawable(TLGen_User user, boolean profile) {
         this();
         isProfile = profile;
         if (user != null) {
@@ -149,7 +150,7 @@ public class AvatarDrawable extends Drawable {
         }
     }
 
-    public AvatarDrawable(TLRPC.Chat chat, boolean profile) {
+    public AvatarDrawable(TLGen_Chat chat, boolean profile) {
         this();
         isProfile = profile;
         setInfo(chat);
@@ -213,11 +214,11 @@ public class AvatarDrawable extends Drawable {
         return Theme.keys_avatar_nameInMessage[getColorIndex(id)];
     }
 
-    public void setInfo(TLRPC.User user) {
+    public void setInfo(TLGen_User user) {
         setInfo(UserConfig.selectedAccount, user);
     }
 
-    public void setInfo(int currentAccount, TLRPC.User user) {
+    public void setInfo(int currentAccount, TLGen_User user) {
         if (user != null) {
             setInfo(user.id, user.first_name, user.last_name, null, user != null && user.color != null ? UserObject.getColorId(user) : null, UserObject.getPeerColorForAvatar(currentAccount, user));
             drawDeleted = UserObject.isDeleted(user);
@@ -225,22 +226,22 @@ public class AvatarDrawable extends Drawable {
     }
 
     public void setInfo(TLObject object) {
-        if (object instanceof TLRPC.User) {
-            setInfo((TLRPC.User) object);
-        } else if (object instanceof TLRPC.Chat) {
-            setInfo((TLRPC.Chat) object);
-        } else if (object instanceof TLRPC.ChatInvite) {
-            setInfo((TLRPC.ChatInvite) object);
+        if (object instanceof TLGen_User) {
+            setInfo((TLGen_User) object);
+        } else if (object instanceof TLGen_Chat) {
+            setInfo((TLGen_Chat) object);
+        } else if (object instanceof TLGen_ChatInvite) {
+            setInfo((TLGen_ChatInvite) object);
         }
     }
 
     public void setInfo(int currentAccount, TLObject object) {
-        if (object instanceof TLRPC.User) {
-            setInfo(currentAccount, (TLRPC.User) object);
-        } else if (object instanceof TLRPC.Chat) {
-            setInfo(currentAccount, (TLRPC.Chat) object);
-        } else if (object instanceof TLRPC.ChatInvite) {
-            setInfo(currentAccount, (TLRPC.ChatInvite) object);
+        if (object instanceof TLGen_User) {
+            setInfo(currentAccount, (TLGen_User) object);
+        } else if (object instanceof TLGen_Chat) {
+            setInfo(currentAccount, (TLGen_Chat) object);
+        } else if (object instanceof TLGen_ChatInvite) {
+            setInfo(currentAccount, (TLGen_ChatInvite) object);
         }
     }
 
@@ -328,6 +329,46 @@ public class AvatarDrawable extends Drawable {
             color2 = getThemedColor(Theme.keys_avatar_background2[getColorIndex(4)]);
         }
         needApplyColorAccent = avatarType != AVATAR_TYPE_ARCHIVED && avatarType != AVATAR_TYPE_SAVED && avatarType != AVATAR_TYPE_STORY && avatarType != AVATAR_TYPE_ANONYMOUS && avatarType != AVATAR_TYPE_SUGGESTION && avatarType != AVATAR_TYPE_REPLIES && avatarType != AVATAR_TYPE_OTHER_CHATS;
+        avatarTypeColorsThemed = avatarType == AVATAR_TYPE_REGISTER || avatarType == AVATAR_TYPE_ARCHIVED || avatarType == AVATAR_TYPE_SUGGESTION || avatarType == AVATAR_TYPE_REPLIES || avatarType == AVATAR_TYPE_SAVED || avatarType == AVATAR_TYPE_OTHER_CHATS || avatarType == AVATAR_TYPE_STORY;
+        avatarTypeColor = color;
+        avatarTypeColor2 = color2;
+        avatarTypeColorsGeneration = ThemeBind.generation();
+    }
+
+    // colors picked by id in setInfo: re-read from the theme after a theme change (on draw), while still shown
+    private boolean idColorsThemed;
+    private int idColorIndex, idColor, idColor2, idColorsGeneration;
+
+    private boolean avatarTypeColorsThemed;
+    private int avatarTypeColor, avatarTypeColor2, avatarTypeColorsGeneration;
+
+    // re-reads the theme colors set by setAvatarType after a theme change, unless they were replaced since
+    private void refreshAvatarTypeColors() {
+        try {
+            if (color != avatarTypeColor || color2 != avatarTypeColor2) {
+                avatarTypeColorsThemed = false;
+                return;
+            }
+            final int c, c2;
+            if (avatarType == AVATAR_TYPE_REGISTER) {
+                c = c2 = Theme.getColor(Theme.key_chats_actionBackground);
+            } else if (avatarType == AVATAR_TYPE_ARCHIVED) {
+                c = c2 = getThemedColor(Theme.key_avatar_backgroundArchivedHidden);
+            } else if (avatarType == AVATAR_TYPE_SUGGESTION || avatarType == AVATAR_TYPE_REPLIES || avatarType == AVATAR_TYPE_SAVED || avatarType == AVATAR_TYPE_OTHER_CHATS) {
+                c = getThemedColor(Theme.key_avatar_backgroundSaved);
+                c2 = getThemedColor(Theme.key_avatar_background2Saved);
+            } else if (avatarType == AVATAR_TYPE_STORY) {
+                c = getThemedColor(Theme.key_stories_circle1);
+                c2 = getThemedColor(Theme.key_stories_circle2);
+            } else {
+                avatarTypeColorsThemed = false;
+                return;
+            }
+            color = avatarTypeColor = c;
+            color2 = avatarTypeColor2 = c2;
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 
     public void setArchivedAvatarHiddenProgress(float progress) {
@@ -338,19 +379,19 @@ public class AvatarDrawable extends Drawable {
         return avatarType;
     }
 
-    public void setInfo(TLRPC.Chat chat) {
+    public void setInfo(TLGen_Chat chat) {
         setInfo(UserConfig.selectedAccount, chat);
     }
-    public void setInfo(int currentAccount, TLRPC.Chat chat) {
+    public void setInfo(int currentAccount, TLGen_Chat chat) {
         if (chat != null) {
             setInfo(chat.id, chat.title, null, null, chat != null && chat.color != null ? ChatObject.getColorId(chat) : null, ChatObject.getPeerColorForAvatar(currentAccount, chat));
         }
     }
 
-    public void setInfo(TLRPC.ChatInvite chat) {
+    public void setInfo(TLGen_ChatInvite chat) {
         setInfo(UserConfig.selectedAccount, chat);
     }
-    public void setInfo(int currentAccount, TLRPC.ChatInvite chat) {
+    public void setInfo(int currentAccount, TLGen_ChatInvite chat) {
         if (chat != null) {
             setInfo(0, chat.title, null, null, chat.chat != null && chat.chat.color != null ? ChatObject.getColorId(chat.chat) : null, ChatObject.getPeerColorForAvatar(currentAccount, chat.chat));
         }
@@ -444,6 +485,11 @@ public class AvatarDrawable extends Drawable {
             } else {
                 color = getThemedColor(Theme.keys_avatar_background[getColorIndex(id)]);
                 color2 = getThemedColor(Theme.keys_avatar_background2[getColorIndex(id)]);
+                idColorIndex = getColorIndex(id);
+                idColor = color;
+                idColor2 = color2;
+                idColorsThemed = true;
+                idColorsGeneration = ThemeBind.generation();
             }
         }
         needApplyColorAccent = id == 5; // Tinting manually set blue color
@@ -563,6 +609,19 @@ public class AvatarDrawable extends Drawable {
             return;
         }
         int size = bounds.width();
+        if (avatarTypeColorsThemed && avatarTypeColorsGeneration != ThemeBind.generation()) {
+            avatarTypeColorsGeneration = ThemeBind.generation();
+            refreshAvatarTypeColors();
+        }
+        if (idColorsThemed && idColorsGeneration != ThemeBind.generation()) {
+            idColorsGeneration = ThemeBind.generation();
+            if (avatarType == AVATAR_TYPE_NORMAL && color == idColor && color2 == idColor2 && idColorIndex >= 0 && idColorIndex < Theme.keys_avatar_background.length) {
+                color = idColor = getThemedColor(Theme.keys_avatar_background[idColorIndex]);
+                color2 = idColor2 = getThemedColor(Theme.keys_avatar_background2[idColorIndex]);
+            } else {
+                idColorsThemed = false; // colors replaced since (peer colors, setColor, avatar type): leave them
+            }
+        }
         namePaint.setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_avatar_text), alpha));
         Paint backgroundPaint = Theme.avatar_backgroundPaint;
         if (hasAdvancedGradient && advancedGradient != null) {
@@ -605,16 +664,16 @@ public class AvatarDrawable extends Drawable {
                 canvas.drawCircle(size / 2.0f, size / 2.0f, size / 2.0f * archivedAvatarProgress, backgroundPaint);
                 if (Theme.dialogs_archiveAvatarDrawableRecolored) {
                     Theme.dialogs_archiveAvatarDrawable.beginApplyLayerColors();
-                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow1.**", Theme.getNonAnimatedColor(Theme.key_avatar_backgroundArchived));
-                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow2.**", Theme.getNonAnimatedColor(Theme.key_avatar_backgroundArchived));
+                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow1", Theme.getNonAnimatedColor(Theme.key_avatar_backgroundArchived));
+                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow2", Theme.getNonAnimatedColor(Theme.key_avatar_backgroundArchived));
                     Theme.dialogs_archiveAvatarDrawable.commitApplyLayerColors();
                     Theme.dialogs_archiveAvatarDrawableRecolored = false;
                 }
             } else {
                 if (!Theme.dialogs_archiveAvatarDrawableRecolored) {
                     Theme.dialogs_archiveAvatarDrawable.beginApplyLayerColors();
-                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow1.**", color);
-                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow2.**", color);
+                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow1", color);
+                    Theme.dialogs_archiveAvatarDrawable.setLayerColor("Arrow2", color);
                     Theme.dialogs_archiveAvatarDrawable.commitApplyLayerColors();
                     Theme.dialogs_archiveAvatarDrawableRecolored = true;
                 }

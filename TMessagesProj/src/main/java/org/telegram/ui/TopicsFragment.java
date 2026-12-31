@@ -49,7 +49,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.LinearSmoothScrollerCustom;
+import org.telegram.ui.recyclerview.LinearSmoothScrollerCustom;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AccountInstance;
@@ -74,8 +74,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
-import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
@@ -85,6 +84,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.DialogsAdapter;
 import org.telegram.ui.Adapters.FiltersView;
@@ -134,8 +134,8 @@ import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
+import org.telegram.utils.glass.source.GlassSourceColor;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.voip.VoIPHelper;
 import org.telegram.ui.Delegates.ChatActivityMemberRequestsDelegate;
@@ -205,7 +205,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
     private boolean removeFragmentOnTransitionEnd;
     private boolean finishDialogRightSlidingPreviewOnTransitionEnd;
-    TLRPC.ChatFull chatFull;
+    TLGen_ChatFull chatFull;
     boolean canShowCreateTopic;
     private UnreadCounterTextView bottomOverlayChatText;
     private int bottomButtonType;
@@ -220,7 +220,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     private ActionBarMenuSubItem reportSubmenu;
     private boolean bottomPannelVisible = true;
     private float searchAnimationProgress = 0f;
-    private TL_stories.TL_premium_boostsStatus boostsStatus;
+    private TLGen_premium_BoostsStatus boostsStatus;
 
     private long startArchivePullingTime;
     private boolean scrollingManually;
@@ -309,14 +309,14 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         topicsController = getMessagesController().getTopicsController();
         canShowProgress = !getUserConfig().getPreferences().getBoolean("topics_end_reached_" + chatId, false);
 
-        iBlur3SourceColor = new BlurredBackgroundSourceColor();
+        iBlur3SourceColor = new GlassSourceColor();
         iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
-            iBlur3SourceGlassFrosted = new BlurredBackgroundSourceRenderNode(null);
-            iBlur3SourceGlass = new BlurredBackgroundSourceRenderNode(null);
+            iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
+            iBlur3SourceGlass = new GlassSourceRenderNode(null);
             iBlur3FactoryLiquidGlass = new BlurredBackgroundDrawableViewFactory(iBlur3SourceGlass);
-            iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS));
+            iBlur3FactoryLiquidGlass.setLiquidGlassEffectAllowed(true);
         } else {
             scrollableViewNoiseSuppressor = null;
             iBlur3SourceGlassFrosted = null;
@@ -329,8 +329,8 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     private boolean createGroupCall;
 
     private void checkGroupCallJoin(boolean fromServer) {
-        TLRPC.Chat currentChat = getMessagesController().getChat(chatId);
-        TLRPC.ChatFull chatInfo = getMessagesController().getChatFull(chatId);
+        TLGen_Chat currentChat = getMessagesController().getChat(chatId);
+        TLGen_ChatFull chatInfo = getMessagesController().getChatFull(chatId);
         boolean openAnimationEnded = true;
         if (groupCall == null || voiceChatHash == null && !openVideoChat || !openAnimationEnded) {
             if (voiceChatHash != null && fromServer && chatInfo != null && chatInfo.call == null && fragmentView != null && getParentActivity() != null) {
@@ -356,11 +356,11 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     private static BaseFragment getTopicsOrChat(MessagesController messagesController, MessagesStorage messagesStorage, Bundle args) {
         long chatId = args.getLong("chat_id");
         if (chatId != 0L) {
-            TLRPC.Dialog dialog = messagesController.getDialog(-chatId);
+            TLGen_Dialog dialog = messagesController.getDialog(-chatId);
             if (dialog != null && dialog.view_forum_as_messages) {
                 return new ChatActivity(args);
             }
-            TLRPC.ChatFull chatFull = messagesController.getChatFull(chatId);
+            TLGen_ChatFull chatFull = messagesController.getChatFull(chatId);
             if (chatFull == null) {
                 chatFull = messagesStorage.loadChatInfo(chatId, true, new CountDownLatch(1), false, false);
             }
@@ -549,22 +549,6 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                 }
             }
 
-            @Override
-            protected void drawList(Canvas blurCanvas, boolean top, ArrayList<IViewWithInvalidateCallback> views) {
-                for (int i = 0; i < recyclerListView.getChildCount(); i++) {
-                    View child = recyclerListView.getChildAt(i);
-                    if (child.getY() < AndroidUtilities.dp(100) && child.getVisibility() == View.VISIBLE) {
-                        int restore = blurCanvas.save();
-                        blurCanvas.translate(recyclerListView.getX() + child.getX(), getY() + recyclerListView.getY() + child.getY());
-                        if (views != null && child instanceof IViewWithInvalidateCallback) {
-                            views.add((IViewWithInvalidateCallback) child);
-                        }
-                        child.draw(blurCanvas);
-                        blurCanvas.restoreToCount(restore);
-                    }
-                }
-            }
-
             private Paint actionBarPaint = new Paint();
 
             @Override
@@ -603,31 +587,13 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                     AndroidUtilities.drawNavigationBarProtection(canvas, this, getThemedColor(Theme.key_windowBackgroundWhite), navigationBarHeight);
                 }
             }
-
-            @Override
-            public void drawBlurRect(Canvas canvas, float y, Rect rectTmp, Paint blurScrimPaint, boolean top) {
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
-                    canvas.drawRect(rectTmp, blurScrimPaint);
-                    return;
-                }
-
-                canvas.save();
-                canvas.translate(0, -y);
-                iBlur3SourceGlassFrosted.draw(canvas, rectTmp.left, rectTmp.top + y, rectTmp.right, rectTmp.bottom + y);
-                canvas.restore();
-
-                final int oldScrimAlpha = blurScrimPaint.getAlpha();
-                blurScrimPaint.setAlpha(ChatActivity.ACTION_BAR_BLUR_ALPHA);
-                canvas.drawRect(rectTmp, blurScrimPaint);
-                blurScrimPaint.setAlpha(oldScrimAlpha);
-            }
         };
 
-        contentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(contentView, Theme.key_windowBackgroundWhite, getResourceProvider());
         actionBar.setAddToContainer(false);
         actionBar.setCastShadows(false);
         actionBar.setClipContent(true);
-        actionBar.setOccupyStatusBar(!AndroidUtilities.isTablet() && !inPreviewMode);
+        actionBar.setOccupyStatusBar((!AndroidUtilities.isTablet() || parentLayout != null && parentLayout.isSheet()) && !inPreviewMode);
         if (inPreviewMode) {
             actionBar.setBackgroundColor(Color.TRANSPARENT);
             actionBar.setInterceptTouches(false);
@@ -658,7 +624,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                         presentFragment(chatActivity);
                         break;
                     case add_member_id:
-                        TLRPC.ChatFull chatFull = getMessagesController().getChatFull(chatId);
+                        TLGen_ChatFull chatFull = getMessagesController().getChatFull(chatId);
                         if (TopicsFragment.this.chatFull != null && TopicsFragment.this.chatFull.participants != null) {
                             chatFull.participants = TopicsFragment.this.chatFull.participants;
                         }
@@ -673,17 +639,17 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                             InviteMembersBottomSheet bottomSheet = new InviteMembersBottomSheet(context, currentAccount, users, chatFull.id, TopicsFragment.this, themeDelegate) {
                                 @Override
                                 protected boolean canGenerateLink() {
-                                    TLRPC.Chat chat = getMessagesController().getChat(chatId);
+                                    TLGen_Chat chat = getMessagesController().getChat(chatId);
                                     return chat != null && ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_INVITE);
                                 }
                             };
                             bottomSheet.setDelegate((users1, fwdCount) -> {
                                 int N = users1.size();
                                 int[] finished = new int[1];
-                                TLRPC.TL_messages_invitedUsers totalInvitedUsers = new TLRPC.TL_messages_invitedUsers();
-                                totalInvitedUsers.updates = new TLRPC.TL_updates();
+                                TLGen_messages_InvitedUsers totalInvitedUsers = new TLGen_messages_InvitedUsers();
+                                totalInvitedUsers.updates = new TLGen_Updates_updates();
                                 for (int a = 0; a < N; a++) {
-                                    TLRPC.User user = users1.get(a);
+                                    TLGen_User user = users1.get(a);
                                     getMessagesController().addUserToChat(chatId, user, fwdCount, null, TopicsFragment.this, false, () -> {}, null, invitedUsers -> {
                                         if (invitedUsers != null) {
                                             totalInvitedUsers.missing_invitees.addAll(invitedUsers.missing_invitees);
@@ -693,7 +659,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                                             if (totalInvitedUsers.missing_invitees.isEmpty()) {
                                                 BulletinFactory.of(TopicsFragment.this).createUsersAddedBulletin(users1, getMessagesController().getChat(chatId)).show();
                                             } else {
-                                                TLRPC.Chat chat = getMessagesController().getChat(chatId);
+                                                TLGen_Chat chat = getMessagesController().getChat(chatId);
                                                 AlertsCreator.checkRestrictedInviteUsers(currentAccount, chat, totalInvitedUsers);
                                             }
                                         }
@@ -704,7 +670,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                         }
                         break;
                     case boost_group_id: {
-                        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
+                        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
                         if (ChatObject.hasAdminRights(chatLocal)) {
                             BoostsActivity boostsActivity = new BoostsActivity(-chatId);
                             boostsActivity.setBoostsStatus(boostsStatus);
@@ -722,7 +688,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                         }, 200);
                         break;
                     case delete_chat_id:
-                        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
+                        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
                         AlertsCreator.createClearOrDeleteDialogAlert(TopicsFragment.this, false, chatLocal, null, false, true, false, false, (param) -> {
                             getNotificationCenter().removeObserver(TopicsFragment.this, NotificationCenter.closeChats);
                             getNotificationCenter().postNotificationName(NotificationCenter.closeChats);
@@ -861,22 +827,22 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             searchItem.setSearchPaddingStart(56);
             searchItem.setSearchFieldHint(getString(R.string.Search));
             EditTextBoldCursor editText = searchItem.getSearchField();
-            editText.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
-            editText.setHintTextColor(getThemedColor(Theme.key_player_time));
-            editText.setCursorColor(getThemedColor(Theme.key_chat_messagePanelCursor));
+            ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider());
+            ThemeBind.hintTextColor(editText, Theme.key_player_time, getResourceProvider());
+            ThemeBind.cursorColor(editText, Theme.key_chat_messagePanelCursor, getResourceProvider());
         }
         other = menu.addItem(0, R.drawable.ic_ab_other, themeDelegate);
         other.setContentDescription(getString(R.string.AccDescrMoreOptions));
         other.addSubItem(toggle_id, R.drawable.msg_discussion, getString(R.string.TopicViewAsMessages));
         addMemberSubMenu = other.addSubItem(add_member_id, R.drawable.msg_addcontact, getString(R.string.AddMember));
-        boostGroupSubmenu = other.addSubItem(boost_group_id, 0, new RLottieDrawable(R.raw.boosts, "" + R.raw.boosts, AndroidUtilities.dp(24), AndroidUtilities.dp(24)), getString(R.string.BoostingBoostGroupMenu), true, false);
+        boostGroupSubmenu = other.addSubItem(boost_group_id, 0, new RLottieDrawable(R.raw.boosts, AndroidUtilities.dp(24), AndroidUtilities.dp(24)), getString(R.string.BoostingBoostGroupMenu), true, false);
         createTopicSubmenu = other.addSubItem(create_topic_id, R.drawable.msg_topic_create, getString(R.string.CreateTopic));
         reportSubmenu = other.addSubItem(report, R.drawable.msg_report, getString(R.string.ReportChat));
         deleteChatSubmenu = other.addSubItem(delete_chat_id, R.drawable.msg_leave, getString(R.string.LeaveMegaMenu), themeDelegate);
 
         avatarContainer = new ChatAvatarContainer(context, this, false, resourceProvider);
         avatarContainer.getAvatarImageView().setRoundRadius(AndroidUtilities.dp(16));
-        avatarContainer.setOccupyStatusBar(!AndroidUtilities.isTablet() && !inPreviewMode);
+        avatarContainer.setOccupyStatusBar((!AndroidUtilities.isTablet() || parentLayout != null && parentLayout.isSheet()) && !inPreviewMode);
         avatarContainer.allowDrawStories = getDialogId() < 0;
         avatarContainer.setClipChildren(false);
         actionBar.addView(avatarContainer, 0, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.MATCH_PARENT, Gravity.TOP | Gravity.LEFT, 56, 0, 86, 0));
@@ -1278,7 +1244,11 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                         goingDown = firstVisibleItem > prevPosition;
                     }
 
-                    hideFloatingButton(goingDown || !canShowCreateTopic, true);
+                    if (changed) {
+                        hideFloatingButton(goingDown || !canShowCreateTopic, true);
+                    }
+                    prevPosition = firstVisibleItem;
+                    prevTop = firstViewTop;
                 }
             }
         });
@@ -1376,7 +1346,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         closeReportSpam.setImageResource(R.drawable.miniplayer_close);
         closeReportSpam.setContentDescription(getString(R.string.Close));
         closeReportSpam.setBackground(Theme.AdaptiveRipple.circle(getThemedColor(Theme.key_chat_topPanelClose)));
-        closeReportSpam.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_chat_topPanelClose), PorterDuff.Mode.MULTIPLY));
+        ThemeBind.colorFilter(closeReportSpam, Theme.key_chat_topPanelClose, getResourceProvider(), PorterDuff.Mode.MULTIPLY);
         closeReportSpam.setScaleType(ImageView.ScaleType.CENTER);
         bottomOverlayContainer.addView(closeReportSpam, LayoutHelper.createFrame(36, 36, Gravity.RIGHT | Gravity.TOP, 0, 6, 2, 0));
         closeReportSpam.setOnClickListener(v -> {
@@ -1414,9 +1384,9 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         searchContainer.setVisibility(View.GONE);
         fullscreenView.addView(searchContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, 44, 0, 0));
 
-        searchContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(searchContainer, Theme.key_windowBackgroundWhite, getResourceProvider());
 
-        actionBar.setDrawBlurBackground(contentView);
+        actionBar.setDrawBlurBackground(this::drawActionBarBlur);
 
         getMessagesStorage().loadChatInfo(chatId, true, null, true, false, 0);
 
@@ -1433,7 +1403,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
         contentView.addView(topPanelLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 0, -14, 0, 0));
 
-        TLRPC.Chat currentChat = getCurrentChat();
+        TLGen_Chat currentChat = getCurrentChat();
         if (currentChat != null) {
             pendingRequestsDelegate = new ChatActivityMemberRequestsDelegate(this, currentChat);
             topPanelLayout.addView(pendingRequestsDelegate.getView(), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 40));
@@ -1456,8 +1426,8 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                     topPanelLayout.setViewVisible(fragmentContextViewWrapper, visibility == VISIBLE, true);
                 }
             };
-            fragmentContextView.isInsideBubble = true;
             fragmentContextViewWrapper.addView(fragmentContextView);
+            topPanelLayout.setCallFragmentContextView(fragmentContextView);
         }
         FrameLayout.LayoutParams layoutParams = LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT);
         if (inPreviewMode) {
@@ -1553,7 +1523,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
     private void openProfile(boolean byAvatar) {
         if (byAvatar) {
-            TLRPC.Chat chat = getCurrentChat();
+            TLGen_Chat chat = getCurrentChat();
             if (chat != null && (chat.photo == null || chat.photo instanceof TLRPC.TL_chatPhotoEmpty)) {
                 byAvatar = false;
             }
@@ -1945,7 +1915,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         alertDialog.show();
         TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
         if (button != null) {
-            button.setTextColor(getThemedColor(Theme.key_text_RedBold));
+            ThemeBind.textColor(button, Theme.key_text_RedBold, getResourceProvider());
         }
     }
 
@@ -2078,8 +2048,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         if (ChatObject.canDeleteTopic(currentAccount, getCurrentChat(), topic)) {
             ActionBarMenuSubItem deleteItem = new ActionBarMenuSubItem(getParentActivity(), false, true);
             deleteItem.setTextAndIcon(LocaleController.getPluralString("DeleteTopics", 1), R.drawable.msg_delete);
-            deleteItem.setIconColor(getThemedColor(Theme.key_text_RedRegular));
-            deleteItem.setTextColor(getThemedColor(Theme.key_text_RedBold));
+            deleteItem.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedRegular);
             deleteItem.setMinimumWidth(160);
             deleteItem.setOnClickListener(e -> {
                 HashSet<Integer> hashSet = new HashSet();
@@ -2125,7 +2094,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         if (searchTabsView == null) {
             searchTabsView = searchContainer.createTabsView(false, 8);
             if (parentDialogsActivity != null) {
-                searchTabsView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+                ThemeBind.backgroundColor(searchTabsView, Theme.key_windowBackgroundWhite, getResourceProvider());
             }
             fullscreenView.addView(searchTabsView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44));
         }
@@ -2169,25 +2138,18 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         if (createTopicSubmenu == null) {
             return;
         }
-        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
+        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
         canShowCreateTopic = !ChatObject.isNotInChat(getMessagesController().getChat(chatId)) && ChatObject.canCreateTopic(chatLocal) && !searching && !openedForSelect && !loadingTopics;
         createTopicSubmenu.setVisibility(canShowCreateTopic ? View.VISIBLE : View.GONE);
         hideFloatingButton(!canShowCreateTopic, animated);
     }
 
+    private boolean searchProgressColorsApplied;
+
     private void updateSearchProgress(float value) {
         searchAnimationProgress = value;
-        int color1 = getThemedColor(Theme.key_actionBarDefaultIcon);
-        actionBar.setItemsColor(ColorUtils.blendARGB(color1, getThemedColor(Theme.key_actionBarActionModeDefaultIcon), searchAnimationProgress), false);
-        actionBar.setItemsColor(ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), searchAnimationProgress), true);
-
-        color1 = getThemedColor(Theme.key_actionBarDefaultSelector);
-        int color2 = getThemedColor(Theme.key_actionBarActionModeDefaultSelector);
-        actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(color1, color2, searchAnimationProgress), false);
-
-        if (!inPreviewMode) {
-            actionBar.setBackgroundColor(ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefault), getThemedColor(Theme.key_windowBackgroundWhite), searchAnimationProgress));
-        }
+        updateSearchProgressColors();
+        searchProgressColorsApplied = true;
         avatarContainer.getTitleTextView().setAlpha(1f - value);
         avatarContainer.getSubtitleTextView().setAlpha(1f - value);
         if (searchTabsView != null) {
@@ -2207,6 +2169,20 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             float scale = 0.98f + 0.02f * (1f - searchAnimationProgress);
             recyclerListView.setScaleX(scale);
             recyclerListView.setScaleY(scale);
+        }
+    }
+
+    private void updateSearchProgressColors() {
+        int color1 = getThemedColor(Theme.key_actionBarDefaultIcon);
+        actionBar.setItemsColor(ColorUtils.blendARGB(color1, getThemedColor(Theme.key_actionBarActionModeDefaultIcon), searchAnimationProgress), false);
+        actionBar.setItemsColor(ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarActionModeDefaultIcon), getThemedColor(Theme.key_actionBarActionModeDefaultIcon), searchAnimationProgress), true);
+
+        color1 = getThemedColor(Theme.key_actionBarDefaultSelector);
+        int color2 = getThemedColor(Theme.key_actionBarActionModeDefaultSelector);
+        actionBar.setItemsBackgroundColor(ColorUtils.blendARGB(color1, color2, searchAnimationProgress), false);
+
+        if (!inPreviewMode) {
+            actionBar.setBackgroundColor(ColorUtils.blendARGB(getThemedColor(Theme.key_actionBarDefault), getThemedColor(Theme.key_windowBackgroundWhite), searchAnimationProgress));
         }
     }
 
@@ -2260,7 +2236,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             }
             cell.setChecked(selectedTopics.contains(id), true);
 
-            TLRPC.Chat currentChat = getMessagesController().getChat(chatId);
+            TLGen_Chat currentChat = getMessagesController().getChat(chatId);
 
             if (!selectedTopics.isEmpty()) {
                 chekActionMode();
@@ -2524,13 +2500,13 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         if (fragmentView == null || avatarContainer == null) {
             return;
         }
-        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
-        TLRPC.User userLocal = getMessagesController().getUser(-chatId);
+        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
+        TLGen_User userLocal = getMessagesController().getUser(-chatId);
 
         if (UserObject.isBotForum(userLocal)) {
             avatarContainer.setUserAvatar(userLocal);
         } else if (ChatObject.isMonoForum(chatLocal)) {
-            final TLRPC.Chat mfChatLocal = getMessagesController().getChat(chatLocal.linked_monoforum_id);
+            final TLGen_Chat mfChatLocal = getMessagesController().getChat(chatLocal.linked_monoforum_id);
             if (mfChatLocal != null) {
                 avatarContainer.setChatAvatar(mfChatLocal);
             }
@@ -2657,7 +2633,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     }
 
     private void updateSubtitle() {
-        TLRPC.ChatFull chatFull = getMessagesController().getChatFull(chatId);
+        TLGen_ChatFull chatFull = getMessagesController().getChatFull(chatId);
         if (chatFull != null && this.chatFull != null && this.chatFull.participants != null) {
             chatFull.participants = this.chatFull.participants;
         }
@@ -2665,7 +2641,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         String newSubtitle;
         if (chatFull != null) {
             if (chatFull.participants_count <= 0) {
-                TLRPC.Chat chat = getMessagesController().getChat(chatId);
+                TLGen_Chat chat = getMessagesController().getChat(chatId);
                 if (chat == null) {
                     newSubtitle = getString(R.string.Loading);
                 } else if (ChatObject.isPublic(chat)) {
@@ -2685,35 +2661,37 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
     private static HashSet<Long> settingsPreloaded = new HashSet<>();
 
+    private boolean retainedReadDialog;
+
     @Override
     public boolean onFragmentCreate() {
         getMessagesController().loadFullChat(chatId, 0, true);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.storiesUpdated);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatWasBoostedByUser);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatInfoDidLoad);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.topicsDidLoaded);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.updateInterfaces);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.dialogsNeedReload);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.groupCallUpdated);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.notificationsSettingsUpdated);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.chatSwitchedForum);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.closeChats);
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.openedChatChanged);
+        retainedReadDialog = getMessagesController().retainReadDialog(-chatId);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.storiesUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatWasBoostedByUser);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.topicsDidLoaded);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.updateInterfaces);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.dialogsNeedReload);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.groupCallUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.notificationsSettingsUpdated);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.chatSwitchedForum);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.closeChats);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.openedChatChanged);
 
         updateTopicsList(false, false);
         SelectAnimatedEmojiDialog.preload(currentAccount);
 
-        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
+        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
         if (ChatObject.isChannel(chatLocal)) {
             getMessagesController().startShortPoll(chatLocal, classGuid, false);
         }
         //TODO remove when server start send in get diff
         if (!settingsPreloaded.contains(chatId)) {
             settingsPreloaded.add(chatId);
-            TL_account.getNotifyExceptions exceptionsReq = new TL_account.getNotifyExceptions();
-            exceptionsReq.peer = new TLRPC.TL_inputNotifyPeer();
-            exceptionsReq.flags |= 1;
-            ((TLRPC.TL_inputNotifyPeer) exceptionsReq.peer).peer = getMessagesController().getInputPeer(-chatId);
+            TLMethod_account_getNotifyExceptions exceptionsReq = new TLMethod_account_getNotifyExceptions();
+            exceptionsReq.peer = new TLGen_InputNotifyPeer_inputNotifyPeer();
+            ((TLGen_InputNotifyPeer_inputNotifyPeer) exceptionsReq.peer).peer = getMessagesController().getInputPeer(-chatId);
             getConnectionsManager().sendRequest(exceptionsReq, null);
         }
         return true;
@@ -2734,11 +2712,15 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.closeChats);
         NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.openedChatChanged);
 
-        TLRPC.Chat chatLocal = getMessagesController().getChat(chatId);
+        TLGen_Chat chatLocal = getMessagesController().getChat(chatId);
         if (ChatObject.isChannel(chatLocal)) {
             getMessagesController().startShortPoll(chatLocal, classGuid, true);
         }
         super.onFragmentDestroy();
+        if (retainedReadDialog) {
+            retainedReadDialog = false;
+            getMessagesController().releaseReadDialog(-chatId);
+        }
 
         if (parentDialogsActivity != null && parentDialogsActivity.rightSlidingDialogContainer != null) {
             parentDialogsActivity.getActionBar().setSearchAvatarImageView(null);
@@ -2805,7 +2787,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             if (chatFull.participants != null && this.chatFull != null) {
                 this.chatFull.participants = chatFull.participants;
             }
@@ -2820,7 +2802,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             updateChatInfo();
         } else if (id == NotificationCenter.chatWasBoostedByUser) {
             if (chatId == -(long) args[2]) {
-                boostsStatus = (TL_stories.TL_premium_boostsStatus) args[0];
+                boostsStatus = (TLGen_premium_BoostsStatus) args[0];
             }
         } else if (id == NotificationCenter.topicsDidLoaded) {
             Long chatId = (Long) args[0];
@@ -2901,11 +2883,11 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
     @Override
     public ChatObject.Call getGroupCall() {
-        return groupCall != null && groupCall.call instanceof TLRPC.TL_groupCall ? groupCall : null;
+        return groupCall != null && groupCall.call instanceof TLGen_GroupCall_groupCall ? groupCall : null;
     }
 
     @Override
-    public TLRPC.Chat getCurrentChat() {
+    public TLGen_Chat getCurrentChat() {
         return getMessagesController().getChat(chatId);
     }
 
@@ -3263,6 +3245,18 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             }
         }
 
+        @Override
+        public void updateColors() {
+            super.updateColors();
+            try {
+                if (hidden != null) {
+                    setHiddenT();
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
         private void setHiddenT() {
             if (forumIcon instanceof ForumUtilities.GeneralTopicDrawable) {
                 ((ForumUtilities.GeneralTopicDrawable) forumIcon).setColor(
@@ -3318,7 +3312,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             textView.setText(spannableStringBuilder);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             textView.setLayerType(LAYER_TYPE_HARDWARE, null);
-            textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText, TopicsFragment.this.getResourceProvider());
             addView(textView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, LocaleController.isRTL ? 72 : 32, 0, LocaleController.isRTL ? 32 : 72, 32));
         }
 
@@ -3515,26 +3509,12 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
                     return searchContainer;
                 } else if (viewType == 2) {
                     SearchDownloadsContainer downloadsContainer = new SearchDownloadsContainer(TopicsFragment.this, currentAccount);
-                    downloadsContainer.recyclerListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                        @Override
-                        public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                            super.onScrolled(recyclerView, dx, dy);
-//                                fragmentView.invalidateBlur();
-                        }
-                    });
                     downloadsContainer.setUiCallback(MessagesSearchContainer.this);
                     return downloadsContainer;
                 } else {
                     FilteredSearchView filteredSearchView = new FilteredSearchView(TopicsFragment.this);
                     filteredSearchView.setChatPreviewDelegate(chatPreviewDelegate);
                     filteredSearchView.setUiCallback(MessagesSearchContainer.this);
-                    filteredSearchView.recyclerListView.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                        @Override
-                        public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                            super.onScrolled(recyclerView, dx, dy);
-//                                fragmentView.invalidateBlur();
-                        }
-                    });
                     return filteredSearchView;
                 }
             }
@@ -3576,7 +3556,7 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             } else if (DialogObject.isUserDialog(dialogId)) {
                 args.putLong("user_id", dialogId);
             } else {
-                TLRPC.Chat chat = AccountInstance.getInstance(currentAccount).getMessagesController().getChat(-dialogId);
+                TLGen_Chat chat = AccountInstance.getInstance(currentAccount).getMessagesController().getChat(-dialogId);
                 if (chat != null && chat.migrated_to != null) {
                     args.putLong("migrated_to", dialogId);
                     dialogId = -chat.migrated_to.channel_id;
@@ -3715,9 +3695,9 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
             if (messagesIsLoading) {
                 return;
             }
-            TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
+            TLMethod_messages_search req = new TLMethod_messages_search();
             req.peer = getMessagesController().getInputPeer(-chatId);
-            req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
+            req.filter = new TLGen_MessagesFilter_inputMessagesFilterEmpty();
             req.limit = 20;
             req.q = searchString;
             if (!searchResultMessages.isEmpty()) {
@@ -3733,15 +3713,15 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 //            } else {
 //                req.offset_rate = 0;
 //                req.offset_id = 0;
-//                req.offset_peer = new TLRPC.TL_inputPeerEmpty();
+//                req.offset_peer = new TLGen_InputPeer_inputPeerEmpty();
 //            }
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (searchString.equals(this.searchString)) {
                     int oldRowCount = rowCount;
                     messagesIsLoading = false;
                     isLoading = false;
-                    if (response instanceof TLRPC.messages_Messages) {
-                        TLRPC.messages_Messages messages = (TLRPC.messages_Messages) response;
+                    if (response instanceof TLGen_messages_Messages) {
+                        TLGen_messages_Messages messages = (TLGen_messages_Messages) response;
 
                         for (int i = 0; i < messages.messages.size(); i++) {
                             TLRPC.Message message = messages.messages.get(i);
@@ -4125,51 +4105,10 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            for (int b = 0; b < 2; b++) {
-                RecyclerListView list = null;
-                if (b == 0) {
-                    list = recyclerListView;
-                } else if (searchContainer != null) {
-                    list = searchContainer.recyclerView;
-                }
-                if (list == null) {
-                    continue;
-                }
-                int count = list.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = list.getChildAt(a);
-                    if (child instanceof ProfileSearchCell) {
-                        ((ProfileSearchCell) child).update(0);
-                    } else if (child instanceof DialogCell) {
-                        ((DialogCell) child).update(0);
-                    } else if (child instanceof UserCell) {
-                        ((UserCell) child).update(0);
-                    }
-                }
-            }
-            if (actionBar != null) {
-                actionBar.setPopupBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground), true);
-                actionBar.setPopupItemsColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem), false, true);
-                actionBar.setPopupItemsColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), true, true);
-                actionBar.setPopupItemsSelectorColor(getThemedColor(Theme.key_dialogButtonSelector), true);
-            }
-            if (blurredView != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    blurredView.setForeground(new ColorDrawable(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 100)));
-                }
-            }
-            updateColors();
-        };
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
         ArrayList<ThemeDescription> arrayList = new ArrayList<>();
 
-        arrayList.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
-        arrayList.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_windowBackgroundWhite));
-        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        arrayList.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
         if (searchContainer != null && searchContainer.recyclerView != null) {
             GraySectionCell.createThemeDescriptions(arrayList, searchContainer.recyclerView);
@@ -4210,9 +4149,9 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     /* Blur */
 
     private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlassFrosted;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlass;
-    private final @NonNull BlurredBackgroundSourceColor iBlur3SourceColor;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlassFrosted;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlass;
+    private final @NonNull GlassSourceColor iBlur3SourceColor;
     private final @NonNull BlurredBackgroundDrawableViewFactory iBlur3FactoryLiquidGlass;
 
     private IBlur3Capture iBlur3Capture;
@@ -4223,6 +4162,23 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     private final RectF iBlur3PositionMainTabs = new RectF(); {
         iBlur3Positions.add(iBlur3PositionActionBar);
         iBlur3Positions.add(iBlur3PositionMainTabs);
+    }
+
+    private void drawActionBarBlur(Canvas canvas, float y, Rect rect, Paint scrimPaint) {
+        if (!SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
+            canvas.drawRect(rect, scrimPaint);
+            return;
+        }
+
+        canvas.save();
+        canvas.translate(0, -y);
+        iBlur3SourceGlassFrosted.draw(canvas, rect.left, rect.top + y, rect.right, rect.bottom + y);
+        canvas.restore();
+
+        final int oldScrimAlpha = scrimPaint.getAlpha();
+        scrimPaint.setAlpha(ChatActivity.ACTION_BAR_BLUR_ALPHA);
+        canvas.drawRect(rect, scrimPaint);
+        scrimPaint.setAlpha(oldScrimAlpha);
     }
 
     private void blur3_InvalidateBlur() {
@@ -4249,16 +4205,94 @@ public class TopicsFragment extends BaseFragment implements NotificationCenter.N
     }
 
     @Override
-    public BlurredBackgroundSourceRenderNode getGlassSource() {
+    public GlassSourceRenderNode getGlassSource() {
         return iBlur3SourceGlass;
     }
 
-    public BlurredBackgroundSourceRenderNode getFrostedGlassSource() {
+    @Override
+    public GlassSourceRenderNode getFrostedGlassSource() {
         return iBlur3SourceGlassFrosted;
     }
 
     @Override
     public void onParentScrollToTop() {
         recyclerListView.smoothScrollToPosition(0);
+    }
+
+    private int closeReportSpamRippleColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        if (iBlur3SourceColor != null) {
+            iBlur3SourceColor.setColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        }
+        if (closeReportSpam != null) {
+            final int rippleColor = Theme.AdaptiveRipple.calcRippleColor(getThemedColor(Theme.key_chat_topPanelClose)); // no allocation
+            if (rippleColor != closeReportSpamRippleColor) {
+                closeReportSpamRippleColor = rippleColor;
+                Theme.setSelectorDrawableColor(closeReportSpam.getBackground(), rippleColor, true);
+            }
+        }
+        cellDelegateThemeColors();
+        updateThemeColorsExtra();
+    }
+
+    private void updateThemeColorsExtra() {
+        try {
+            if (actionBar != null) {
+                actionBar.setActionModeColor(getThemedColor(Theme.key_windowBackgroundWhite));
+            }
+            if (pullForegroundDrawable != null) {
+                pullForegroundDrawable.updateColors();
+            }
+            if (actionBar != null && searchProgressColorsApplied) {
+                updateSearchProgressColors();
+            }
+            if (selectedDialogsCountTextView != null) {
+                selectedDialogsCountTextView.setTextColor(getThemedColor(Theme.key_actionBarActionModeDefaultIcon));
+            }
+            if (searchItem != null && searchItem.getSearchField() != null) {
+                searchItem.getSearchField().setCursorColor(getThemedColor(Theme.key_chat_messagePanelCursor));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        for (int b = 0; b < 2; b++) {
+            RecyclerListView list = null;
+            if (b == 0) {
+                list = recyclerListView;
+            } else if (searchContainer != null) {
+                list = searchContainer.recyclerView;
+            }
+            if (list == null) {
+                continue;
+            }
+        }
+        if (actionBar != null) {
+            actionBar.setPopupBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground), true);
+            actionBar.setPopupItemsColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem), false, true);
+            actionBar.setPopupItemsColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItemIcon), true, true);
+            actionBar.setPopupItemsSelectorColor(getThemedColor(Theme.key_dialogButtonSelector), true);
+        }
+        if (blurredView != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && blurredView.getForeground() instanceof ColorDrawable) {
+                ((ColorDrawable) blurredView.getForeground()).setColor(ColorUtils.setAlphaComponent(getThemedColor(Theme.key_windowBackgroundWhite), 100));
+            }
+        }
+        updateColors();
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

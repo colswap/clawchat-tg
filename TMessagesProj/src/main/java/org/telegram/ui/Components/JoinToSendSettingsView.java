@@ -18,10 +18,11 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -37,9 +38,9 @@ public class JoinToSendSettingsView extends LinearLayout {
     public TextInfoPrivacyCell joinRequestInfoCell;
 
     public boolean isJoinToSend, isJoinRequest;
-    private TLRPC.Chat currentChat;
+    private TLGen_Chat currentChat;
 
-    public JoinToSendSettingsView(Context context, TLRPC.Chat currentChat) {
+    public JoinToSendSettingsView(Context context, TLGen_Chat currentChat) {
         super(context);
         this.currentChat = currentChat;
 
@@ -50,7 +51,7 @@ public class JoinToSendSettingsView extends LinearLayout {
 
         joinHeaderCell = new HeaderCell(context, 20);
         joinHeaderCell.setText(LocaleController.getString(R.string.ChannelSettingsJoinTitle));
-        joinHeaderCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(joinHeaderCell, Theme.key_windowBackgroundWhite);
         addView(joinHeaderCell);
 
         joinToSendCell = new TextCheckCell(context, 20);
@@ -100,7 +101,7 @@ public class JoinToSendSettingsView extends LinearLayout {
         return joinToSendInfoCell.getAlpha() * joinToSendInfoCell.getHeight() + joinRequestInfoCell.getAlpha() * joinRequestInfoCell.getHeight();
     }
 
-    public void setChat(TLRPC.Chat chat) {
+    public void setChat(TLGen_Chat chat) {
         this.currentChat = chat;
         joinToSendCell.setEnabled(currentChat.creator || currentChat.admin_rights != null && currentChat.admin_rights.ban_users);
         joinRequestCell.setEnabled(currentChat.creator || currentChat.admin_rights != null && currentChat.admin_rights.ban_users);
@@ -140,19 +141,19 @@ public class JoinToSendSettingsView extends LinearLayout {
         requestLayout();
     }
 
-    public void setFullInfo(BaseFragment fragment, TLRPC.ChatFull chatFull) {
+    public void setFullInfo(BaseFragment fragment, TLGen_ChatFull chatFull) {
         final boolean isChannel = ChatObject.isChannelAndNotMegaGroup(currentChat);
         final boolean isPublic = ChatObject.isPublic(currentChat);
 
         if (chatFull != null && chatFull.guard_bot_id != 0) {
             final String name = "@" + DialogObject.getPublicUsername(MessagesController.getInstance(UserConfig.selectedAccount).getUser(chatFull.guard_bot_id));
-            joinRequestInfoCell.setText(AndroidUtilities.replaceSingleLink(LocaleController.formatString(
+            joinRequestInfoCell.setText(AndroidUtilities.replaceSingleLinkKey(LocaleController.formatString(
                 isChannel ?
                     R.string.ChannelSettingsJoinRequestInfoManagedBy :
                     (isPublic ?
                         R.string.GroupPublicSettingsJoinRequestInfoManagedBy :
                         R.string.GroupPrivateSettingsJoinRequestInfoManagedBy), name
-            ), Theme.getColor(Theme.key_telegram_color_text), () -> {
+            ), Theme.key_telegram_color_text, null, () -> {
                 Bundle bundle = new Bundle();
                 bundle.putLong("user_id", chatFull.guard_bot_id);
                 fragment.presentFragment(new ProfileActivity(bundle));

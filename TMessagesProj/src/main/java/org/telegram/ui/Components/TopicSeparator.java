@@ -22,23 +22,30 @@ import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
+import org.telegram.ui.ActionBar.ServiceType;
+import org.telegram.ui.ActionBar.ServiceFill;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChatActivity;
+import org.telegram.ui.Components.Forum.ForumUtilities;
 
 public class TopicSeparator {
 
     private final int currentAccount;
     private final View cell;
     private final Theme.ResourcesProvider resourcesProvider;
+    private final ServiceFill serviceFill;
     private final boolean withDots;
 
     public Text text;
     public final AvatarDrawable avatarDrawable = new AvatarDrawable();
     public final ImageReceiver image;
     public AnimatedEmojiDrawable emojiImage;
+    private ForumUtilities.GeneralTopicDrawable generalTopicDrawable;
     private final Path path = new Path();
     private int pathParentWidth, pathWidth;
     private boolean pathWithDots, pathWithCenter;
@@ -49,10 +56,12 @@ public class TopicSeparator {
     private final ButtonBounce bounce;
     private Runnable onClickListener;
 
-    public TopicSeparator(int currentAccount, View cell, Theme.ResourcesProvider resourcesProvider, boolean withDots) {
+    /** Fills with the service fill of the cell that draws it. */
+    public TopicSeparator(int currentAccount, View cell, Theme.ResourcesProvider resourcesProvider, ServiceFill serviceFill, boolean withDots) {
         this.currentAccount = currentAccount;
         this.cell = cell;
         this.resourcesProvider = resourcesProvider;
+        this.serviceFill = serviceFill;
         this.withDots = withDots;
         this.bounce = new ButtonBounce(cell);
         image = new ImageReceiver(cell);
@@ -78,11 +87,12 @@ public class TopicSeparator {
         }
         pathWidth = 0;
         topicId = 0;
+        generalTopicDrawable = null;
         if (messageObject == null) {
             text = null;
             topicId = 0;
         } else {
-            final TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
+            final TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-messageObject.getDialogId());
             if (ChatObject.isMonoForum(chat)) {
                 image.setRoundRadius(dp(10));
                 final long dialogId = messageObject.getMonoForumTopicId();
@@ -105,7 +115,7 @@ public class TopicSeparator {
                     return false;
                 }
                 if (topicId == 1) {
-                    image.setImageBitmap(createGeneralTopicDrawable(cell.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, false));
+                    image.setImageBitmap(generalTopicDrawable = createGeneralTopicDrawable(cell.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, false));
                 } else if (topic != null && topic.icon_emoji_id != 0) {
                     emojiImage = new AnimatedEmojiDrawable(AnimatedEmojiDrawable.CACHE_TYPE_MESSAGES, currentAccount, topic.icon_emoji_id);
                     image.onDetachedFromWindow();
@@ -175,18 +185,7 @@ public class TopicSeparator {
         }
         canvas.save();
         canvas.translate(sideMenuWidth / 2f, top);
-        final Paint backgroundPaint = Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider);
-        int oldAlpha = backgroundPaint.getAlpha();
-        backgroundPaint.setAlpha((int) (oldAlpha * alpha * bgAlpha));
-        canvas.drawPath(path, backgroundPaint);
-        backgroundPaint.setAlpha(oldAlpha);
-        if (resourcesProvider == null ? Theme.hasGradientService() : resourcesProvider.hasGradientService()) {
-            final Paint darkenPaint = Theme.getThemePaint(Theme.key_paint_chatActionBackgroundDarken, resourcesProvider);
-            oldAlpha = darkenPaint.getAlpha();
-            darkenPaint.setAlpha((int) (oldAlpha * alpha * bgAlpha));
-            canvas.drawPath(path, darkenPaint);
-            darkenPaint.setAlpha(oldAlpha);
-        }
+        canvas.drawPath(path, serviceFill.getPaint(ServiceType.ACTION, alpha * bgAlpha));
         canvas.restore();
         clickBounds.set(sideMenuWidth / 2f + left - dp(4), top - dp(4), sideMenuWidth / 2f + left + width + dp(4), top + dp(32));
         if (withCenter) {
@@ -200,11 +199,14 @@ public class TopicSeparator {
                 emojiImage.setAlpha((int) (0xFF * alpha));
                 emojiImage.draw(canvas);
             } else {
+                if (generalTopicDrawable != null) {
+                    generalTopicDrawable.setColor(Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider));
+                }
                 image.setImageCoords(sideMenuWidth / 2f + left + dp(2.66f), top + dp(6.5f), dp(20), dp(20));
                 image.setAlpha(alpha);
                 image.draw(canvas);
             }
-            final int textColor = Theme.getColor(Theme.key_chat_serviceText, resourcesProvider);
+            final int textColor = Theme.getColor(Theme.isCompactMode(resourcesProvider) ? Theme.key_chat_compact_topicSeparatorText : Theme.key_chat_serviceText, resourcesProvider);
             text.draw(canvas, sideMenuWidth / 2f + left + dp(27.66f), top + dp(16.5f), textColor, alpha);
 
             canvas.save();
@@ -239,12 +241,12 @@ public class TopicSeparator {
 
         public final TopicSeparator separator;
         private Utilities.Callback<Long> onClickListener;
-        private Theme.ResourcesProvider resourceProvider;
+        private final ServiceFill serviceFill;
 
         public Cell(Context context, int currentAccount, Theme.ResourcesProvider resourcesProvider) {
             super(context);
-            this.resourceProvider = resourcesProvider;
-            separator = new TopicSeparator(currentAccount, this, resourcesProvider, false);
+            serviceFill = new ServiceFill(resourcesProvider);
+            separator = new TopicSeparator(currentAccount, this, resourcesProvider, serviceFill, false);
             separator.setOnClickListener(() -> {
                 if (onClickListener != null) {
                     onClickListener.run(separator.topicId);
@@ -288,20 +290,17 @@ public class TopicSeparator {
             );
         }
 
-        private int backgroundHeight;
+        private View serviceBackground;
 
-        public void setBackgroundHeight(int backgroundHeight) {
-            this.backgroundHeight = backgroundHeight;
+        /** The view that draws the wallpaper: the cell fills from the place of the wallpaper under it. */
+        public void setServiceBackground(View serviceBackground) {
+            this.serviceBackground = serviceBackground;
         }
 
         @Override
         protected void dispatchDraw(@NonNull Canvas canvas) {
             super.dispatchDraw(canvas);
-            if (resourceProvider != null) {
-                resourceProvider.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, 0);
-            } else {
-                Theme.applyServiceShaderMatrix(getMeasuredWidth(), backgroundHeight, 0, 0);
-            }
+            Theme.setServicePositionForView(this, serviceBackground, serviceFill);
             separator.draw(canvas, getWidth(), 0, 0, 0.75f, 1.0f, true);
         }
     }

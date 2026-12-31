@@ -2,6 +2,7 @@ package org.telegram.ui;
 
 import static org.telegram.messenger.AndroidUtilities.dp;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -36,10 +37,11 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.AvatarsDrawable;
 import org.telegram.ui.Components.AvatarsImageView;
@@ -55,16 +57,16 @@ import org.telegram.ui.Components.StatusBadgeComponent;
 import java.util.ArrayList;
 import java.util.HashMap;
 
-public class MessageAuthorView extends FrameLayout {
+public class MessageAuthorView extends FrameLayout implements Theme.Colorable {
 
-    public TLRPC.User user = null;
+    public TLGen_User user = null;
     LinkSpanDrawable.LinksTextView titleView;
     int currentAccount;
     boolean isVoice;
 
     FlickerLoadingView flickerLoadingView;
 
-    public MessageAuthorView(@NonNull Context context, int currentAccount, MessageObject messageObject, TLRPC.Chat chat) {
+    public MessageAuthorView(@NonNull Context context, int currentAccount, MessageObject messageObject, TLGen_Chat chat) {
         super(context);
         this.currentAccount = currentAccount;
         isVoice = (messageObject.isRoundVideo() || messageObject.isVoice());
@@ -77,22 +79,22 @@ public class MessageAuthorView extends FrameLayout {
         titleView = new LinkSpanDrawable.LinksTextView(context);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         titleView.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem));
-        titleView.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn));
+        ThemeBind.textColor(titleView, Theme.key_actionBarDefaultSubmenuItem);
+        ThemeBind.linkTextColor(titleView, Theme.key_chat_messageLinkIn);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleView.setSingleLine();
         titleView.setLines(1);
         titleView.setMaxLines(1);
         addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 12, 0, 12, 0));
 
-        TLRPC.TL_channels_getMessageAuthor req = new TLRPC.TL_channels_getMessageAuthor();
+        TLMethod_channels_getMessageAuthor req = new TLMethod_channels_getMessageAuthor();
         req.channel = MessagesController.getInstance(currentAccount).getInputChannel(-messageObject.getDialogId());
         req.id = messageObject.getId();
 
         titleView.setAlpha(0);
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (response instanceof TLRPC.User) {
-                user = (TLRPC.User) response;
+            if (response instanceof TLGen_User) {
+                user = (TLGen_User) response;
                 MessagesController.getInstance(currentAccount).putUser(user, false);
             }
             updateView();
@@ -148,5 +150,22 @@ public class MessageAuthorView extends FrameLayout {
 
     protected void openUser(long userId) {
 
+    }
+
+    private int lastSelectorColor;
+
+    @Override
+    public void updateColors() {
+        try {
+            // recolor the ripple in place: no new drawable per theme frame
+            final int selectorColor = Theme.getColor(Theme.key_dialogButtonSelector);
+            if (selectorColor != lastSelectorColor) {
+                lastSelectorColor = selectorColor;
+                Theme.setSelectorDrawableColor(getBackground(), selectorColor, true);
+            }
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
     }
 }

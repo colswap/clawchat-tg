@@ -12,8 +12,6 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
-import android.animation.AnimatorSet;
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.Configuration;
@@ -32,11 +30,9 @@ import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.Keep;
-import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -51,50 +47,42 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
-import org.telegram.ui.ActionBar.SimpleTextView;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
-import org.telegram.ui.Cells.EditTextSettingsCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Cells.TextSettingsCell;
 import org.telegram.ui.Components.AlertsCreator;
-import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.EmptyTextProgressView;
-import org.telegram.ui.Components.FragmentFloatingButton;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.OutlineTextContainerView;
 import org.telegram.ui.Components.RLottieImageView;
-import org.telegram.ui.Components.RadialProgressView;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.TransformableLoginButtonView;
-import org.telegram.ui.Components.VerticalPositionAutoAnimator;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Locale;
 
 public class TwoStepVerificationActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
     private ListAdapter listAdapter;
     private RecyclerListView listView;
+    private SimpleActionBarDoneButton doneButton;
+    private LinearLayout headerView;
     private RLottieImageView lockImageView;
     private TextView titleTextView, subtitleTextView;
-    private TextView bottomTextView;
-    private TextView resetWaitView;
-    private SimpleTextView bottomButton;
-    private TextView cancelResetButton;
+    private FrameLayout passwordCell;
     private EditTextBoldCursor passwordEditText;
-    private OutlineTextContainerView passwordOutlineView;
     private AlertDialog progressDialog;
     private EmptyTextProgressView emptyView;
-    private ScrollView scrollView;
 
-    private FragmentFloatingButton floatingButton;
-    private TransformableLoginButtonView floatingButtonIcon;
+    private static final int done_button = 1;
 
     private String firstPassword;
     private String hint;
@@ -103,7 +91,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     private boolean loading;
     private boolean destroyed;
     private boolean paused;
-    private TL_account.Password currentPassword;
+    private TLGen_account_Password currentPassword;
     private boolean passwordEntered = true;
     private byte[] currentPasswordHash = new byte[0];
     private long currentSecretId;
@@ -121,25 +109,24 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     private int setRecoveryEmailRow;
     private int changeRecoveryEmailRow;
     private int passwordEnabledDetailRow;
+    private int passwordHeaderRow;
+    private boolean entryPrepared;
+    private int passwordFieldRow;
+    private int passwordShadowRow;
+    private int forgotPasswordRow;
+    private int cancelResetRow;
+    private int resetWaitRow;
     private int rowCount;
-
-    private boolean postedErrorColorTimeout;
-    private Runnable errorColorTimeout = () -> {
-        postedErrorColorTimeout = false;
-        passwordOutlineView.animateError(0f);
-    };
 
     private boolean forgotPasswordOnShow;
     int otherwiseReloginDays = -1;
-
-    private RadialProgressView radialProgressView;
 
     private int delegateType;
     private String delegateTypeString;
     private TwoStepVerificationActivityDelegate delegate;
 
     public interface TwoStepVerificationActivityDelegate {
-        void didEnterPassword(TLRPC.InputCheckPasswordSRP password);
+        void didEnterPassword(TLGen_InputCheckPasswordSRP password);
     }
 
     public TwoStepVerificationActivity() {
@@ -152,12 +139,12 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         currentAccount = account;
     }
 
-    public void setPassword(TL_account.Password password) {
+    public void setPassword(TLGen_account_Password password) {
         currentPassword = password;
         passwordEntered = false;
     }
 
-    public void setCurrentPasswordParams(TL_account.Password password, byte[] passwordHash, long secretId, byte[] secret) {
+    public void setCurrentPasswordParams(TLGen_account_Password password, byte[] passwordHash, long secretId, byte[] secret) {
         currentPassword = password;
         currentPasswordHash = passwordHash;
         currentSecret = secret;
@@ -170,7 +157,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         super.onFragmentCreate();
         if (!preloaded) preload(null);
         updateRows();
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.twoStepPasswordChanged);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.twoStepPasswordChanged);
         return true;
     }
 
@@ -204,17 +191,24 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(false);
-        if (!passwordEntered || delegate != null) {
-            actionBar.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-            actionBar.setTitleColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-            actionBar.setItemsColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText), false);
-            actionBar.setItemsBackgroundColor(Theme.getColor(Theme.key_actionBarWhiteSelector), false);
-            actionBar.setCastShadows(false);
-        }
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -223,65 +217,63 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     } else {
                         finishFragment();
                     }
+                } else if (id == done_button) {
+                    processDone();
                 }
             }
         });
+        doneButton = simpleActionBar.createDoneButton(done_button, getString(delegate != null ? R.string.Done : R.string.Next));
+        doneButton.setActive(false, false);
 
         fragmentView = new FrameLayout(context);
+        ThemeBind.backgroundColor(fragmentView, Theme.key_windowBackgroundGray);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
-        frameLayout.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
 
-        scrollView = new ScrollView(context);
-        scrollView.setFillViewport(true);
-        frameLayout.addView(scrollView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-
-        LinearLayout linearLayout = new LinearLayout(context);
-        linearLayout.setOrientation(LinearLayout.VERTICAL);
-        linearLayout.setGravity(Gravity.CENTER_HORIZONTAL);
-        scrollView.addView(linearLayout, LayoutHelper.createScroll(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP));
+        headerView = new LinearLayout(context);
+        headerView.setOrientation(LinearLayout.VERTICAL);
+        headerView.setGravity(Gravity.CENTER_HORIZONTAL);
+        headerView.setTag(RecyclerListView.TAG_NOT_SECTION);
+        headerView.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         lockImageView = new RLottieImageView(context);
         lockImageView.setAnimation(R.raw.tsv_setup_intro, 100, 100);
         lockImageView.playAnimation();
         lockImageView.setVisibility(AndroidUtilities.isSmallScreen() || (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y && !AndroidUtilities.isTablet()) ? View.GONE : View.VISIBLE);
-        linearLayout.addView(lockImageView, LayoutHelper.createLinear(100, 100, Gravity.CENTER_HORIZONTAL));
+        headerView.addView(lockImageView, LayoutHelper.createLinear(100, 100, Gravity.CENTER_HORIZONTAL, 0, 8, 0, 0));
 
         titleTextView = new TextView(context);
-        titleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        ThemeBind.textColor(titleTextView, Theme.key_windowBackgroundWhiteBlackText);
+        titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         titleTextView.setGravity(Gravity.CENTER_HORIZONTAL);
         titleTextView.setTypeface(AndroidUtilities.bold());
-        linearLayout.addView(titleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 8, 24, 0));
+        headerView.addView(titleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 12, 24, 0));
 
         subtitleTextView = new TextView(context);
-        subtitleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
+        ThemeBind.textColor(subtitleTextView, Theme.key_windowBackgroundWhiteGrayText6);
         subtitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         subtitleTextView.setGravity(Gravity.CENTER_HORIZONTAL);
-        subtitleTextView.setVisibility(View.GONE);
-        linearLayout.addView(subtitleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 42, 8, 42, 0));
+        subtitleTextView.setLineSpacing(dp(2), 1f);
+        headerView.addView(subtitleTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 8, 24, 20));
 
-        passwordOutlineView = new OutlineTextContainerView(context);
-        passwordOutlineView.setText(getString(R.string.EnterPassword));
-        passwordOutlineView.animateSelection(1f, false);
-        linearLayout.addView(passwordOutlineView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 24, 24, 24, 0));
+        passwordCell = new FrameLayout(context);
+        passwordCell.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         passwordEditText = new EditTextBoldCursor(context);
-        passwordEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
-        passwordEditText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        passwordEditText.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
+        passwordEditText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+        ThemeBind.textColor(passwordEditText, Theme.key_windowBackgroundWhiteBlackText);
+        ThemeBind.hintTextColor(passwordEditText, Theme.key_windowBackgroundWhiteHintText);
         passwordEditText.setBackground(null);
+        passwordEditText.setPadding(0, 0, 0, 0);
         passwordEditText.setSingleLine(true);
         passwordEditText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         passwordEditText.setTransformationMethod(PasswordTransformationMethod.getInstance());
         passwordEditText.setTypeface(Typeface.DEFAULT);
-        passwordEditText.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated));
+        passwordEditText.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        ThemeBind.cursorColor(passwordEditText, Theme.key_windowBackgroundWhiteInputFieldActivated);
+        passwordEditText.setCursorSize(dp(20));
         passwordEditText.setCursorWidth(1.5f);
         passwordEditText.setContentDescription(getString(R.string.EnterPassword));
-        int padding = dp(16);
-        passwordEditText.setPadding(padding, padding, padding, padding);
-        passwordOutlineView.addView(passwordEditText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        passwordOutlineView.attachEditText(passwordEditText);
-        passwordEditText.setOnFocusChangeListener((v, hasFocus) -> passwordOutlineView.animateSelection(hasFocus ? 1 : 0));
+        passwordCell.addView(passwordEditText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 21, 15, 21, 15));
         passwordEditText.setOnEditorActionListener((textView, i, keyEvent) -> {
             if (i == EditorInfo.IME_ACTION_NEXT || i == EditorInfo.IME_ACTION_DONE) {
                 processDone();
@@ -298,78 +290,28 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
             @Override
             public void afterTextChanged(Editable s) {
-                if (postedErrorColorTimeout) {
-                    AndroidUtilities.cancelRunOnUIThread(errorColorTimeout);
-                    errorColorTimeout.run();
-                }
+                doneButton.setActive(s.length() > 0, true);
             }
         });
-
-        bottomTextView = new TextView(context);
-        bottomTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
-        bottomTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        bottomTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
-        bottomTextView.setText(getString(R.string.YourEmailInfo));
-        linearLayout.addView(bottomTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 40, 30, 40, 0));
-
-        resetWaitView = new TextView(context);
-        resetWaitView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
-        resetWaitView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        resetWaitView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
-        linearLayout.addView(resetWaitView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 40, 8, 40, 0));
-
-        LinearLayout linearLayout2 = new LinearLayout(context);
-        linearLayout2.setOrientation(LinearLayout.VERTICAL);
-        linearLayout2.setGravity(Gravity.BOTTOM | Gravity.CENTER_VERTICAL);
-        linearLayout2.setClipChildren(false);
-        linearLayout.addView(linearLayout2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 0, 1f));
-
-        bottomButton = new SimpleTextView(context);
-        bottomButton.setTextSize(15);
-        bottomButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        bottomButton.setPadding(dp(32), 0, dp(32), 0);
-        frameLayout.addView(bottomButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 56, Gravity.BOTTOM, 0, 0, 0, 16));
-        bottomButton.setOnClickListener(v -> onPasswordForgot());
-        VerticalPositionAutoAnimator.attach(bottomButton);
-
-        cancelResetButton = new TextView(context);
-        cancelResetButton.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        cancelResetButton.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        cancelResetButton.setPadding(dp(32), 0, dp(32), 0);
-        cancelResetButton.setText(getString(R.string.CancelReset));
-        cancelResetButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
-        cancelResetButton.setVisibility(View.GONE);
-        frameLayout.addView(cancelResetButton, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 56, Gravity.BOTTOM, 0, 0, 0, 16));
-        cancelResetButton.setOnClickListener(v -> cancelPasswordReset());
-        VerticalPositionAutoAnimator.attach(cancelResetButton);
-
-        floatingButton = new FragmentFloatingButton(context, resourceProvider);
-        VerticalPositionAutoAnimator.attach(floatingButton);
-        floatingButton.setOnClickListener(view -> processDone());
-
-        floatingButtonIcon = new TransformableLoginButtonView(context);
-        floatingButtonIcon.setTransformType(TransformableLoginButtonView.TRANSFORM_ARROW_CHECK);
-        floatingButtonIcon.setProgress(0f);
-        floatingButtonIcon.setColor(Theme.getColor(Theme.key_chats_actionIcon));
-        floatingButtonIcon.setDrawBackground(false);
-        floatingButton.setContentDescription(getString(R.string.Next));
-        floatingButton.addView(floatingButtonIcon, LayoutHelper.createFrame(56, 56, Gravity.CENTER));
-        floatingButton.addAdditionalView(floatingButtonIcon);
-        frameLayout.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
 
         emptyView = new EmptyTextProgressView(context);
         emptyView.showProgress();
         frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listView = new RecyclerListView(context);
-        listView.setSections(true);
+        listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setEmptyView(emptyView);
         listView.setVerticalScrollBarEnabled(false);
-        frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+        frameLayout.addView(listView, 0, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
         listView.setAdapter(listAdapter = new ListAdapter(context));
         listView.setOnItemClickListener((view, position) -> {
-            if (position == setPasswordRow || position == changePasswordRow) {
+            if (position == forgotPasswordRow) {
+                onPasswordForgot();
+            } else if (position == cancelResetRow) {
+                cancelPasswordReset();
+            } else if (position == setPasswordRow || position == changePasswordRow) {
                 TwoStepVerificationSetupActivity fragment = new TwoStepVerificationSetupActivity(currentAccount, TwoStepVerificationSetupActivity.TYPE_CREATE_PASSWORD_STEP_1, currentPassword);
                 fragment.addFragmentToClose(this);
                 fragment.setCurrentPasswordParams(currentPasswordHash, currentSecretId, currentSecret, false);
@@ -397,56 +339,27 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                 showDialog(alertDialog);
                 TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
                 if (button != null) {
-                    button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                    ThemeBind.textColor(button, Theme.key_text_RedBold);
                 }
             }
         });
 
-        radialProgressView = new RadialProgressView(context) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-                ViewGroup.MarginLayoutParams params = (ViewGroup.MarginLayoutParams) getLayoutParams();
-                params.topMargin = AndroidUtilities.statusBarHeight / 2;
-            }
-        };
-        radialProgressView.setSize(dp(20));
-        radialProgressView.setAlpha(0);
-        radialProgressView.setScaleX(0.1f);
-        radialProgressView.setScaleY(0.1f);
-        radialProgressView.setProgressColor(Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated));
-        actionBar.addView(radialProgressView, LayoutHelper.createFrame(32, 32, Gravity.CENTER_VERTICAL | Gravity.RIGHT, 0, 0, 12, 0));
-
-        updateRows();
-
-        if (passwordEntered && delegate == null) {
-            actionBar.setTitle(getString(R.string.TwoStepVerificationTitle));
-        } else {
-            actionBar.setTitle(null);
-        }
+        titleTextView.setText(getString(R.string.YourPassword));
         if (delegate != null) {
-            titleTextView.setText(getString(R.string.YourPassword));
             if (delegateType == 1) {
                 subtitleTextView.setText(getString(R.string.PleaseEnterCurrentPasswordWithdraw));
             } else if (delegateType == 2) {
                 subtitleTextView.setText(AndroidUtilities.replaceTags(formatString(R.string.PleaseEnterCurrentPasswordGiftTransfer, delegateTypeString)));
+            } else if (delegateType == 3) {
+                subtitleTextView.setText(AndroidUtilities.replaceTags(formatString(R.string.PleaseEnterCurrentPasswordGiftWallet, delegateTypeString)));
             } else {
                 subtitleTextView.setText(getString(R.string.PleaseEnterCurrentPasswordTransfer));
             }
-            subtitleTextView.setVisibility(View.VISIBLE);
         } else {
-            titleTextView.setText(getString(R.string.YourPassword));
-            subtitleTextView.setVisibility(View.VISIBLE);
             subtitleTextView.setText(getString(R.string.LoginPasswordTextShort));
         }
 
-        if (passwordEntered) {
-            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-            fragmentView.setTag(Theme.key_windowBackgroundGray);
-        } else {
-            fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-            fragmentView.setTag(Theme.key_windowBackgroundWhite);
-        }
+        updateRows();
 
         return fragmentView;
     }
@@ -454,10 +367,13 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (lockImageView == null) {
+            return;
+        }
         lockImageView.setVisibility(AndroidUtilities.isSmallScreen() || (AndroidUtilities.displaySize.x > AndroidUtilities.displaySize.y && !AndroidUtilities.isTablet()) ? View.GONE : View.VISIBLE);
     }
 
-    private Runnable updateTimeRunnable = this::updateBottomButton;
+    private final Runnable updateTimeRunnable = this::updateRows;
 
     private void cancelPasswordReset() {
         if (getParentActivity() == null) {
@@ -465,9 +381,9 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         }
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
         builder.setPositiveButton(getString(R.string.CancelPasswordResetYes), (dialog, which) -> {
-            TL_account.declinePasswordReset req = new TL_account.declinePasswordReset();
+            TLMethod_account_declinePasswordReset req = new TLMethod_account_declinePasswordReset();
             getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-                if (response instanceof TLRPC.TL_boolTrue) {
+                if (TLGen_Bool.boolTrue.is(response)) {
                     currentPassword.pending_reset_date = 0;
                     updateBottomButton();
                 }
@@ -485,10 +401,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
     private void resetPassword() {
         needShowProgress(true);
-        TL_account.resetPassword req = new TL_account.resetPassword();
+        TLMethod_account_resetPassword req = new TLMethod_account_resetPassword();
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             needHideProgress();
-            if (response instanceof TL_account.resetPasswordOk) {
+            if (response instanceof TLGen_account_ResetPasswordResult_resetPasswordOk) {
                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                 builder.setNegativeButton(getString(R.string.OK), null);
                 builder.setTitle(getString(R.string.ResetPassword));
@@ -497,12 +413,12 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     getNotificationCenter().postNotificationName(NotificationCenter.didSetOrRemoveTwoStepPassword);
                     finishFragment();
                 });
-            } else if (response instanceof TL_account.resetPasswordRequestedWait) {
-                TL_account.resetPasswordRequestedWait res = (TL_account.resetPasswordRequestedWait) response;
+            } else if (response instanceof TLGen_account_ResetPasswordResult_resetPasswordRequestedWait) {
+                TLGen_account_ResetPasswordResult_resetPasswordRequestedWait res = (TLGen_account_ResetPasswordResult_resetPasswordRequestedWait) response;
                 currentPassword.pending_reset_date = res.until_date;
                 updateBottomButton();
-            } else if (response instanceof TL_account.resetPasswordFailedWait) {
-                TL_account.resetPasswordFailedWait res = (TL_account.resetPasswordFailedWait) response;
+            } else if (response instanceof TLGen_account_ResetPasswordResult_resetPasswordFailedWait) {
+                TLGen_account_ResetPasswordResult_resetPasswordFailedWait res = (TLGen_account_ResetPasswordResult_resetPasswordFailedWait) response;
                 int time = res.retry_date - getConnectionsManager().getCurrentTime();
                 String timeString;
                 if (time > 24 * 60 * 60) {
@@ -520,61 +436,34 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     private void updateBottomButton() {
-        if (passwordEntered) return;
-        if (currentPassword.pending_reset_date == 0 || getConnectionsManager().getCurrentTime() > currentPassword.pending_reset_date) {
-            if (resetWaitView.getVisibility() != View.GONE) {
-                resetWaitView.setVisibility(View.GONE);
-            }
-            if (currentPassword.pending_reset_date == 0) {
-                bottomButton.setText(getString(R.string.ForgotPassword));
-                cancelResetButton.setVisibility(View.GONE);
-                bottomButton.setVisibility(View.VISIBLE);
-            } else {
-                bottomButton.setText(getString(R.string.ResetPassword));
-                cancelResetButton.setVisibility(View.VISIBLE);
-                bottomButton.setVisibility(View.VISIBLE);
-            }
-            bottomButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4));
-            AndroidUtilities.cancelRunOnUIThread(updateTimeRunnable);
-        } else {
-            int t = Math.max(1, currentPassword.pending_reset_date - getConnectionsManager().getCurrentTime());
-            String time;
-            if (t > 24 * 60 * 60) {
-                time = LocaleController.formatPluralString("Days", t / (24 * 60 * 60));
-            } else if (t >= 60 * 60) {
-                time = LocaleController.formatPluralString("Hours", t / (60 * 60));
-            } else {
-                time = String.format(Locale.US, "%02d:%02d", t / 60, t % 60);
-            }
-            resetWaitView.setText(LocaleController.formatString("RestorePasswordResetIn", R.string.RestorePasswordResetIn, time));
-            resetWaitView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText6));
-            if (bottomButton.getVisibility() != View.GONE) {
-                bottomButton.setVisibility(View.GONE);
-            }
-            if (resetWaitView.getVisibility() != View.VISIBLE) {
-                resetWaitView.setVisibility(View.VISIBLE);
-            }
-            cancelResetButton.setVisibility(View.VISIBLE);
-            AndroidUtilities.cancelRunOnUIThread(updateTimeRunnable);
-            AndroidUtilities.runOnUIThread(updateTimeRunnable, 1000);
-        }
+        updateRows();
+    }
 
-        if (currentPassword == null || bottomButton == null || resetWaitView.getVisibility() != View.VISIBLE) {
-            AndroidUtilities.cancelRunOnUIThread(updateTimeRunnable);
-            if (cancelResetButton != null) {
-                cancelResetButton.setVisibility(View.GONE);
-            }
+    private boolean isWaitingForReset() {
+        return currentPassword != null && currentPassword.pending_reset_date != 0 && getConnectionsManager().getCurrentTime() <= currentPassword.pending_reset_date;
+    }
+
+    private CharSequence getResetWaitText() {
+        final int t = Math.max(1, currentPassword.pending_reset_date - getConnectionsManager().getCurrentTime());
+        final String time;
+        if (t > 24 * 60 * 60) {
+            time = LocaleController.formatPluralString("Days", t / (24 * 60 * 60));
+        } else if (t >= 60 * 60) {
+            time = LocaleController.formatPluralString("Hours", t / (60 * 60));
+        } else {
+            time = String.format(Locale.US, "%02d:%02d", t / 60, t % 60);
         }
+        return LocaleController.formatString("RestorePasswordResetIn", R.string.RestorePasswordResetIn, time);
     }
 
     private void onPasswordForgot() {
         if (currentPassword.pending_reset_date == 0 && currentPassword.has_recovery) {
             needShowProgress(true);
-            TLRPC.TL_auth_requestPasswordRecovery req = new TLRPC.TL_auth_requestPasswordRecovery();
+            TLMethod_auth_requestPasswordRecovery req = new TLMethod_auth_requestPasswordRecovery();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 needHideProgress();
                 if (error == null) {
-                    final TLRPC.TL_auth_passwordRecovery res = (TLRPC.TL_auth_passwordRecovery) response;
+                    final TLGen_auth_PasswordRecovery res = (TLGen_auth_PasswordRecovery) response;
                     currentPassword.email_unconfirmed_pattern = res.email_pattern;
                     TwoStepVerificationSetupActivity fragment = new TwoStepVerificationSetupActivity(currentAccount, TwoStepVerificationSetupActivity.TYPE_EMAIL_RECOVERY, currentPassword) {
                         @Override
@@ -615,7 +504,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     showDialog(dialog);
                     TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                        ThemeBind.textColor(button, Theme.key_text_RedBold);
                     }
                 } else {
                     cancelPasswordReset();
@@ -655,7 +544,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         AndroidUtilities.requestAdjustResize(getParentActivity(), classGuid);
     }
 
-    public void setCurrentPasswordInfo(byte[] hash, TL_account.Password password) {
+    public void setCurrentPasswordInfo(byte[] hash, TLGen_account_Password password) {
         if (hash != null) {
             currentPasswordHash = hash;
         }
@@ -671,31 +560,31 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         delegateTypeString = string;
     }
 
-    public static boolean canHandleCurrentPassword(TL_account.Password password, boolean login) {
+    public static boolean canHandleCurrentPassword(TLGen_account_Password password, boolean login) {
         if (login) {
-            if (password.current_algo instanceof TLRPC.TL_passwordKdfAlgoUnknown) {
+            if (password.current_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoUnknown) {
                 return false;
             }
         } else {
-            if (password.new_algo instanceof TLRPC.TL_passwordKdfAlgoUnknown ||
-                    password.current_algo instanceof TLRPC.TL_passwordKdfAlgoUnknown ||
-                    password.new_secure_algo instanceof TLRPC.TL_securePasswordKdfAlgoUnknown) {
+            if (password.new_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoUnknown ||
+                    password.current_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoUnknown ||
+                    password.new_secure_algo instanceof TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoUnknown) {
                 return false;
             }
         }
         return true;
     }
 
-    public static void initPasswordNewAlgo(TL_account.Password password) {
-        if (password.new_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
-            TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) password.new_algo;
+    public static void initPasswordNewAlgo(TLGen_account_Password password) {
+        if (password.new_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
+            TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) password.new_algo;
             byte[] salt = new byte[algo.salt1.length + 32];
             Utilities.random.nextBytes(salt);
             System.arraycopy(algo.salt1, 0, salt, 0, algo.salt1.length);
             algo.salt1 = salt;
         }
-        if (password.new_secure_algo instanceof TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) {
-            TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000 algo = (TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) password.new_secure_algo;
+        if (password.new_secure_algo instanceof TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) {
+            TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000 algo = (TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) password.new_secure_algo;
             byte[] salt = new byte[algo.salt.length + 32];
             Utilities.random.nextBytes(salt);
             System.arraycopy(algo.salt, 0, salt, 0, algo.salt.length);
@@ -710,11 +599,11 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                 listAdapter.notifyDataSetChanged();
             }
         }
-        TL_account.getPassword req = new TL_account.getPassword();
+        TLMethod_account_getPassword req = new TLMethod_account_getPassword();
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (error == null) {
                 loading = false;
-                currentPassword = (TL_account.Password) response;
+                currentPassword = (TLGen_account_Password) response;
                 if (!canHandleCurrentPassword(currentPassword, false)) {
                     AlertsCreator.showUpdateAppAlert(getParentActivity(), getString(R.string.UpdateAppAlert), true);
                     return;
@@ -747,15 +636,9 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     private void updateRows() {
-        StringBuilder lastValue = new StringBuilder();
-        lastValue.append(setPasswordRow);
-        lastValue.append(setPasswordDetailRow);
-        lastValue.append(changePasswordRow);
-        lastValue.append(turnPasswordOffRow);
-        lastValue.append(setRecoveryEmailRow);
-        lastValue.append(changeRecoveryEmailRow);
-        lastValue.append(passwordEnabledDetailRow);
-        lastValue.append(rowCount);
+        final int oldRowCount = rowCount;
+        final int oldHeaderRow = passwordHeaderRow, oldForgotRow = forgotPasswordRow, oldCancelRow = cancelResetRow, oldWaitRow = resetWaitRow;
+        final int oldChangeRow = changePasswordRow, oldSetRow = setPasswordRow, oldSetEmailRow = setRecoveryEmailRow, oldChangeEmailRow = changeRecoveryEmailRow;
 
         rowCount = 0;
         setPasswordRow = -1;
@@ -766,7 +649,25 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         setRecoveryEmailRow = -1;
         changeRecoveryEmailRow = -1;
         passwordEnabledDetailRow = -1;
-        if (!loading && currentPassword != null && passwordEntered) {
+        passwordHeaderRow = -1;
+        passwordFieldRow = -1;
+        passwordShadowRow = -1;
+        forgotPasswordRow = -1;
+        cancelResetRow = -1;
+        resetWaitRow = -1;
+        final boolean entering = !loading && currentPassword != null && !passwordEntered;
+        if (entering) {
+            passwordHeaderRow = rowCount++;
+            passwordFieldRow = rowCount++;
+            passwordShadowRow = rowCount++;
+            final boolean waiting = isWaitingForReset();
+            if (!waiting) {
+                forgotPasswordRow = rowCount++;
+            } else {
+                cancelResetRow = rowCount++;
+                resetWaitRow = rowCount++;
+            }
+        } else if (!loading && currentPassword != null) {
             if (currentPassword.has_password) {
                 changePasswordRow = rowCount++;
                 turnPasswordOffRow = rowCount++;
@@ -782,64 +683,42 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                 setPasswordDetailRow = rowCount++;
             }
         }
-        StringBuilder newValue = new StringBuilder();
-        newValue.append(setPasswordRow);
-        newValue.append(setPasswordDetailRow);
-        newValue.append(changePasswordRow);
-        newValue.append(turnPasswordOffRow);
-        newValue.append(setRecoveryEmailRow);
-        newValue.append(changeRecoveryEmailRow);
-        newValue.append(passwordEnabledDetailRow);
-        newValue.append(rowCount);
-        if (listAdapter != null && !lastValue.toString().equals(newValue.toString())) {
-            listAdapter.notifyDataSetChanged();
-        }
-        if (fragmentView != null) {
-            if (loading || passwordEntered) {
-                if (listView != null) {
-                    listView.setVisibility(View.VISIBLE);
-                    scrollView.setVisibility(View.INVISIBLE);
-                    listView.setEmptyView(emptyView);
-                }
-                if (passwordEditText != null) {
-                    floatingButton.setButtonVisible(false, false);
-                    passwordEditText.setVisibility(View.INVISIBLE);
-                    titleTextView.setVisibility(View.INVISIBLE);
-                    bottomTextView.setVisibility(View.GONE);
-                    bottomButton.setVisibility(View.INVISIBLE);
-                    updateBottomButton();
-                }
-                fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-                fragmentView.setTag(Theme.key_windowBackgroundGray);
-            } else {
-                if (listView != null) {
-                    listView.setEmptyView(null);
-                    listView.setVisibility(View.INVISIBLE);
-                    scrollView.setVisibility(View.VISIBLE);
-                    emptyView.setVisibility(View.INVISIBLE);
-                }
-                if (passwordEditText != null) {
-                    floatingButton.setButtonVisible(true, false);
-                    passwordEditText.setVisibility(View.VISIBLE);
-                    fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-                    fragmentView.setTag(Theme.key_windowBackgroundWhite);
-                    titleTextView.setVisibility(View.VISIBLE);
-                    bottomButton.setVisibility(View.VISIBLE);
-                    updateBottomButton();
-                    bottomTextView.setVisibility(View.GONE);
-                    if (!TextUtils.isEmpty(currentPassword.hint)) {
-                        passwordEditText.setHint(currentPassword.hint);
-                    } else {
-                        passwordEditText.setHint(null);
-                    }
-                    AndroidUtilities.runOnUIThread(() -> {
-                        if (!isFinishing() && !destroyed && passwordEditText != null) {
-                            passwordEditText.requestFocus();
-                            AndroidUtilities.showKeyboard(passwordEditText);
-                        }
-                    }, 200);
-                }
+        if (listAdapter != null) {
+            if (oldRowCount != rowCount || oldHeaderRow != passwordHeaderRow || oldForgotRow != forgotPasswordRow || oldCancelRow != cancelResetRow || oldWaitRow != resetWaitRow
+                || oldChangeRow != changePasswordRow || oldSetRow != setPasswordRow || oldSetEmailRow != setRecoveryEmailRow || oldChangeEmailRow != changeRecoveryEmailRow) {
+                listAdapter.notifyDataSetChanged();
+            } else if (resetWaitRow >= 0) {
+                listAdapter.notifyItemChanged(resetWaitRow);
+            } else if (forgotPasswordRow >= 0) {
+                listAdapter.notifyItemChanged(forgotPasswordRow);
             }
+        }
+        AndroidUtilities.cancelRunOnUIThread(updateTimeRunnable);
+        if (resetWaitRow >= 0) {
+            AndroidUtilities.runOnUIThread(updateTimeRunnable, 1000);
+        }
+        if (fragmentView == null) {
+            return;
+        }
+        if (simpleActionBar != null) {
+            simpleActionBar.setTitle(passwordEntered && delegate == null ? getString(R.string.TwoStepVerificationTitle) : null);
+        }
+        doneButton.setShown(entering, fragmentBeginToShow);
+        if (!entering) {
+            entryPrepared = false;
+        } else if (!entryPrepared) {
+            entryPrepared = true;
+            if (!TextUtils.isEmpty(currentPassword.hint)) {
+                passwordEditText.setHint(currentPassword.hint);
+            } else {
+                passwordEditText.setHint(getString(R.string.LoginPassword));
+            }
+            AndroidUtilities.runOnUIThread(() -> {
+                if (!isFinishing() && !destroyed && passwordEditText != null && passwordFieldRow >= 0) {
+                    passwordEditText.requestFocus();
+                    AndroidUtilities.showKeyboard(passwordEditText);
+                }
+            }, 200);
         }
     }
 
@@ -852,14 +731,9 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
             return;
         }
         if (!passwordEntered) {
-            AnimatorSet set = new AnimatorSet();
-            set.playTogether(
-                    ObjectAnimator.ofFloat(radialProgressView, View.ALPHA, 1),
-                    ObjectAnimator.ofFloat(radialProgressView, View.SCALE_X, 1f),
-                    ObjectAnimator.ofFloat(radialProgressView, View.SCALE_Y, 1f)
-            );
-            set.setInterpolator(CubicBezierInterpolator.DEFAULT);
-            set.start();
+            if (doneButton != null) {
+                doneButton.setLoading(true, true);
+            }
             return;
         }
         progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
@@ -872,15 +746,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     public void needHideProgress() {
+        if (doneButton != null) {
+            doneButton.setLoading(false, true);
+        }
         if (!passwordEntered) {
-            AnimatorSet set = new AnimatorSet();
-            set.playTogether(
-                    ObjectAnimator.ofFloat(radialProgressView, View.ALPHA, 0),
-                    ObjectAnimator.ofFloat(radialProgressView, View.SCALE_X, 0.1f),
-                    ObjectAnimator.ofFloat(radialProgressView, View.SCALE_Y, 0.1f)
-            );
-            set.setInterpolator(CubicBezierInterpolator.DEFAULT);
-            set.start();
             return;
         }
         if (progressDialog == null) {
@@ -907,28 +776,28 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
     private void clearPassword() {
         final String password = firstPassword;
-        final TL_account.updatePasswordSettings req = new TL_account.updatePasswordSettings();
+        final TLMethod_account_updatePasswordSettings req = new TLMethod_account_updatePasswordSettings();
         if (currentPasswordHash == null || currentPasswordHash.length == 0) {
-            req.password = new TLRPC.TL_inputCheckPasswordEmpty();
+            req.password = new TLGen_InputCheckPasswordSRP_inputCheckPasswordEmpty();
         }
-        req.new_settings = new TL_account.passwordInputSettings();
+        req.new_settings = new TLGen_account_PasswordInputSettings();
 
         UserConfig.getInstance(currentAccount).resetSavedPassword();
         currentSecret = null;
         req.new_settings.flags = 3;
         req.new_settings.hint = "";
         req.new_settings.new_password_hash = new byte[0];
-        req.new_settings.new_algo = new TLRPC.TL_passwordKdfAlgoUnknown();
+        req.new_settings.new_algo = new TLGen_PasswordKdfAlgo_passwordKdfAlgoUnknown();
         req.new_settings.email = "";
 
         needShowProgress();
         Utilities.globalQueue.postRunnable(() -> {
             if (req.password == null) {
                 if (currentPassword.current_algo == null) {
-                    TL_account.getPassword getPasswordReq = new TL_account.getPassword();
+                    TLMethod_account_getPassword getPasswordReq = new TLMethod_account_getPassword();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error2 == null) {
-                            currentPassword = (TL_account.Password) response2;
+                            currentPassword = (TLGen_account_Password) response2;
                             initPasswordNewAlgo(currentPassword);
                             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didSetOrRemoveTwoStepPassword, currentPassword);
                             clearPassword();
@@ -944,10 +813,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
             RequestDelegate requestDelegate = (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                 if (error != null && "SRP_ID_INVALID".equals(error.text)) {
-                    TL_account.getPassword getPasswordReq = new TL_account.getPassword();
+                    TLMethod_account_getPassword getPasswordReq = new TLMethod_account_getPassword();
                     ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
                         if (error2 == null) {
-                            currentPassword = (TL_account.Password) response2;
+                            currentPassword = (TLGen_account_Password) response2;
                             initPasswordNewAlgo(currentPassword);
                             NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didSetOrRemoveTwoStepPassword, currentPassword);
                             clearPassword();
@@ -956,7 +825,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     return;
                 }
                 needHideProgress();
-                if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                if (error == null && TLGen_Bool.boolTrue.is(response)) {
                     currentPassword = null;
                     currentPasswordHash = new byte[0];
                     NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didRemoveTwoStepPassword);
@@ -981,23 +850,23 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         });
     }
 
-    public TLRPC.TL_inputCheckPasswordSRP getNewSrpPassword() {
-        if (currentPassword.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
-            TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
+    public TLGen_InputCheckPasswordSRP_inputCheckPasswordSRP getNewSrpPassword() {
+        if (currentPassword.current_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
+            TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
             return SRPHelper.startCheck(currentPasswordHash, currentPassword.srp_id, currentPassword.srp_B, algo);
         }
         return null;
     }
 
-    private boolean checkSecretValues(byte[] passwordBytes, TL_account.passwordSettings passwordSettings) {
+    private boolean checkSecretValues(byte[] passwordBytes, TLGen_account_PasswordSettings passwordSettings) {
         if (passwordSettings.secure_settings != null) {
             currentSecret = passwordSettings.secure_settings.secure_secret;
             byte[] passwordHash;
-            if (passwordSettings.secure_settings.secure_algo instanceof TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) {
-                TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000 algo = (TLRPC.TL_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) passwordSettings.secure_settings.secure_algo;
+            if (passwordSettings.secure_settings.secure_algo instanceof TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) {
+                TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000 algo = (TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoPBKDF2HMACSHA512iter100000) passwordSettings.secure_settings.secure_algo;
                 passwordHash = Utilities.computePBKDF2(passwordBytes, algo.salt);
-            } else if (passwordSettings.secure_settings.secure_algo instanceof TLRPC.TL_securePasswordKdfAlgoSHA512) {
-                TLRPC.TL_securePasswordKdfAlgoSHA512 algo = (TLRPC.TL_securePasswordKdfAlgoSHA512) passwordSettings.secure_settings.secure_algo;
+            } else if (passwordSettings.secure_settings.secure_algo instanceof TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoSHA512) {
+                TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoSHA512 algo = (TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoSHA512) passwordSettings.secure_settings.secure_algo;
                 passwordHash = Utilities.computeSHA512(algo.salt, passwordBytes, algo.salt);
             } else {
                 return false;
@@ -1009,12 +878,12 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
             System.arraycopy(passwordHash, 32, iv, 0, 16);
             Utilities.aesCbcEncryptionByteArraySafe(currentSecret, key, iv, 0, currentSecret.length, 0, 0);
             if (!PassportActivity.checkSecret(passwordSettings.secure_settings.secure_secret, passwordSettings.secure_settings.secure_secret_id)) {
-                TL_account.updatePasswordSettings req = new TL_account.updatePasswordSettings();
+                TLMethod_account_updatePasswordSettings req = new TLMethod_account_updatePasswordSettings();
                 req.password = getNewSrpPassword();
-                req.new_settings = new TL_account.passwordInputSettings();
-                req.new_settings.new_secure_settings = new TLRPC.TL_secureSecretSettings();
+                req.new_settings = new TLGen_account_PasswordInputSettings();
+                req.new_settings.new_secure_settings = new TLGen_SecureSecretSettings();
                 req.new_settings.new_secure_settings.secure_secret = new byte[0];
-                req.new_settings.new_secure_settings.secure_algo = new TLRPC.TL_securePasswordKdfAlgoUnknown();
+                req.new_settings.new_secure_settings.secure_algo = new TLGen_SecurePasswordKdfAlgo_securePasswordKdfAlgoUnknown();
                 req.new_settings.new_secure_settings.secure_secret_id = 0;
                 req.new_settings.flags |= 4;
                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
@@ -1034,17 +903,17 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         if (!passwordEntered) {
             String oldPassword = passwordEditText.getText().toString();
             if (oldPassword.length() == 0) {
-                onFieldError(passwordOutlineView, passwordEditText, false);
+                onFieldError(false);
                 return;
             }
             final byte[] oldPasswordBytes = AndroidUtilities.getStringBytes(oldPassword);
 
             needShowProgress();
             Utilities.globalQueue.postRunnable(() -> {
-                final TL_account.getPasswordSettings req = new TL_account.getPasswordSettings();
+                final TLMethod_account_getPasswordSettings req = new TLMethod_account_getPasswordSettings();
                 final byte[] x_bytes;
-                if (currentPassword.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
-                    TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
+                if (currentPassword.current_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
+                    TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
                     x_bytes = SRPHelper.getX(oldPasswordBytes, algo);
                 } else {
                     x_bytes = null;
@@ -1053,7 +922,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                 RequestDelegate requestDelegate = (response, error) -> {
                     if (error == null) {
                         Utilities.globalQueue.postRunnable(() -> {
-                            boolean secretOk = checkSecretValues(oldPasswordBytes, (TL_account.passwordSettings) response);
+                            boolean secretOk = checkSecretValues(oldPasswordBytes, (TLGen_account_PasswordSettings) response);
                             AndroidUtilities.runOnUIThread(() -> {
                                 if (delegate == null || !secretOk) {
                                     needHideProgress();
@@ -1088,10 +957,10 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     } else {
                         AndroidUtilities.runOnUIThread(() -> {
                             if ("SRP_ID_INVALID".equals(error.text)) {
-                                TL_account.getPassword getPasswordReq = new TL_account.getPassword();
+                                TLMethod_account_getPassword getPasswordReq = new TLMethod_account_getPassword();
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(getPasswordReq, (response2, error2) -> AndroidUtilities.runOnUIThread(() -> {
                                     if (error2 == null) {
-                                        currentPassword = (TL_account.Password) response2;
+                                        currentPassword = (TLGen_account_Password) response2;
                                         initPasswordNewAlgo(currentPassword);
                                         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.didSetOrRemoveTwoStepPassword, currentPassword);
                                         processDone();
@@ -1101,7 +970,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                             }
                             needHideProgress();
                             if ("PASSWORD_HASH_INVALID".equals(error.text)) {
-                                onFieldError(passwordOutlineView, passwordEditText, true);
+                                onFieldError(true);
                             } else if (error.text.startsWith("FLOOD_WAIT")) {
                                 int time = Utilities.parseInt(error.text);
                                 String timeString;
@@ -1118,8 +987,8 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                     }
                 };
 
-                if (currentPassword.current_algo instanceof TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
-                    TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLRPC.TL_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
+                if (currentPassword.current_algo instanceof TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) {
+                    TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow algo = (TLGen_PasswordKdfAlgo_passwordKdfAlgoSHA256SHA256PBKDF2HMACSHA512iter100000SHA256ModPow) currentPassword.current_algo;
                     req.password = SRPHelper.startCheck(x_bytes, currentPassword.srp_id, currentPassword.srp_B, algo);
                     if (req.password == null) {
                         TLRPC.TL_error error = new TLRPC.TL_error();
@@ -1137,27 +1006,28 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         }
     }
 
-    private void onFieldError(OutlineTextContainerView outlineView, TextView field, boolean clear) {
+    private void onFieldError(boolean clear) {
         if (getParentActivity() == null) {
             return;
         }
         try {
-            field.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+            passwordEditText.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         } catch (Exception ignored) {}
         if (clear) {
-            field.setText("");
+            passwordEditText.setText("");
         }
-        outlineView.animateError(1f);
-        AndroidUtilities.shakeViewSpring(outlineView, 5, ()->{
-            AndroidUtilities.cancelRunOnUIThread(errorColorTimeout);
-            AndroidUtilities.runOnUIThread(errorColorTimeout, 1500);
-            postedErrorColorTimeout = true;
-        });
+        AndroidUtilities.shakeViewSpring(passwordCell, 5);
     }
 
     private class ListAdapter extends RecyclerListView.SelectionAdapter {
 
-        private Context mContext;
+        private static final int VIEW_TYPE_TEXT = 0;
+        private static final int VIEW_TYPE_INFO = 1;
+        private static final int VIEW_TYPE_HEADER = 2;
+        private static final int VIEW_TYPE_FIELD = 3;
+        private static final int VIEW_TYPE_SHADOW = 4;
+
+        private final Context mContext;
 
         public ListAdapter(Context context) {
             mContext = context;
@@ -1165,8 +1035,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
         @Override
         public boolean isEnabled(RecyclerView.ViewHolder holder) {
-            int type = holder.getItemViewType();
-            return type == 0;
+            return holder.getItemViewType() == VIEW_TYPE_TEXT;
         }
 
         @Override
@@ -1178,25 +1047,42 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view;
             switch (viewType) {
-                case 0:
+                case VIEW_TYPE_TEXT:
                     view = new TextSettingsCell(mContext);
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
                     break;
-                case 1:
+                case VIEW_TYPE_HEADER:
+                    view = headerView;
+                    AndroidUtilities.removeFromParent(view);
+                    break;
+                case VIEW_TYPE_FIELD:
+                    view = passwordCell;
+                    AndroidUtilities.removeFromParent(view);
+                    break;
+                case VIEW_TYPE_SHADOW:
+                    view = new ShadowSectionCell(mContext);
+                    break;
+                case VIEW_TYPE_INFO:
                 default:
                     view = new TextInfoPrivacyCell(mContext);
                     break;
             }
-            return new RecyclerListView.Holder(view);
+            final RecyclerListView.Holder holder = new RecyclerListView.Holder(view);
+            if (viewType == VIEW_TYPE_HEADER || viewType == VIEW_TYPE_FIELD) {
+                holder.setIsRecyclable(false);
+            }
+            return holder;
         }
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
             switch (holder.getItemViewType()) {
-                case 0:
+                case VIEW_TYPE_TEXT: {
                     TextSettingsCell textCell = (TextSettingsCell) holder.itemView;
-                    textCell.setTag(Theme.key_windowBackgroundWhiteBlackText);
-                    textCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                    if (position == forgotPasswordRow || position == cancelResetRow) {
+                        ThemeBind.textColor(textCell.getTextView(), Theme.key_windowBackgroundWhiteBlueText4);
+                    } else {
+                        ThemeBind.textColor(textCell.getTextView(), Theme.key_windowBackgroundWhiteBlackText);
+                    }
                     if (position == changePasswordRow) {
                         textCell.setText(getString(R.string.ChangePassword), true);
                     } else if (position == setPasswordRow) {
@@ -1207,64 +1093,46 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
                         textCell.setText(getString(R.string.ChangeRecoveryEmail), false);
                     } else if (position == setRecoveryEmailRow) {
                         textCell.setText(getString(R.string.SetRecoveryEmail), false);
+                    } else if (position == forgotPasswordRow) {
+                        textCell.setText(getString(currentPassword.pending_reset_date == 0 ? R.string.ForgotPassword : R.string.ResetPassword), false);
+                    } else if (position == cancelResetRow) {
+                        textCell.setText(getString(R.string.CancelReset), false);
                     }
                     break;
-                case 1:
+                }
+                case VIEW_TYPE_INFO: {
                     TextInfoPrivacyCell privacyCell = (TextInfoPrivacyCell) holder.itemView;
                     if (position == setPasswordDetailRow) {
                         privacyCell.setText(getString(R.string.SetAdditionalPasswordInfo));
                     } else if (position == passwordEnabledDetailRow) {
                         privacyCell.setText(getString(R.string.EnabledPasswordText));
+                    } else if (position == resetWaitRow) {
+                        privacyCell.setText(getResetWaitText());
                     }
                     break;
+                }
             }
         }
 
         @Override
         public int getItemViewType(int position) {
-            if (position == setPasswordDetailRow || position == passwordEnabledDetailRow) {
-                return 1;
+            if (position == setPasswordDetailRow || position == passwordEnabledDetailRow || position == resetWaitRow) {
+                return VIEW_TYPE_INFO;
+            } else if (position == passwordHeaderRow) {
+                return VIEW_TYPE_HEADER;
+            } else if (position == passwordFieldRow) {
+                return VIEW_TYPE_FIELD;
+            } else if (position == passwordShadowRow) {
+                return VIEW_TYPE_SHADOW;
             }
-            return 0;
+            return VIEW_TYPE_TEXT;
         }
     }
 
     @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{TextSettingsCell.class, EditTextSettingsCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundGray));
-
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
-
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
-
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_PROGRESSBAR, null, null, null, null, Theme.key_progressCircle));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{TextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_text_RedRegular));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{EditTextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_HINTTEXTCOLOR, new Class[]{EditTextSettingsCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteHintText));
-
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-
-        themeDescriptions.add(new ThemeDescription(titleTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText6));
-        themeDescriptions.add(new ThemeDescription(bottomTextView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText6));
-        themeDescriptions.add(new ThemeDescription(bottomButton, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlueText4));
-        themeDescriptions.add(new ThemeDescription(passwordEditText, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(passwordEditText, ThemeDescription.FLAG_HINTTEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteHintText));
-        themeDescriptions.add(new ThemeDescription(passwordEditText, ThemeDescription.FLAG_BACKGROUNDFILTER, null, null, null, null, Theme.key_windowBackgroundWhiteInputField));
-        themeDescriptions.add(new ThemeDescription(passwordEditText, ThemeDescription.FLAG_BACKGROUNDFILTER | ThemeDescription.FLAG_DRAWABLESELECTEDSTATE, null, null, null, null, Theme.key_windowBackgroundWhiteInputFieldActivated));
-
         return themeDescriptions;
     }
 
@@ -1285,7 +1153,7 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
 
         builder.setNegativeButton(getString(R.string.ForceSetPasswordCancel), (a1, a2) -> finishFragment());
         AlertDialog alertDialog = builder.show();
-        ((TextView)alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE)).setTextColor(Theme.getColor(Theme.key_text_RedBold));
+        ThemeBind.textColor((TextView)alertDialog.getButton(DialogInterface.BUTTON_NEGATIVE), Theme.key_text_RedBold);
     }
 
     public void setBlockingAlert(int otherwiseRelogin) {
@@ -1306,8 +1174,28 @@ public class TwoStepVerificationActivity extends BaseFragment implements Notific
     }
 
     @Override
-    public boolean isLightStatusBar() {
-        int color = Theme.getColor(Theme.key_windowBackgroundWhite, null, true);
-        return ColorUtils.calculateLuminance(color) > 0.7f;
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            if (emptyView != null) {
+                emptyView.setProgressBarColor(Theme.getColor(Theme.key_progressCircle));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_text_RedRegular);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

@@ -1,5 +1,6 @@
 package org.telegram.ui.Components;
 
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
@@ -25,9 +26,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.ApplicationLoader;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ChatThemeController;
-import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.DocumentObject;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLoader;
@@ -35,21 +35,23 @@ import org.telegram.messenger.ImageLoader;
 import org.telegram.messenger.ImageLocation;
 import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.LocaleController;
-import org.telegram.messenger.MediaDataController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.EmojiThemes;
+import org.telegram.ui.ActionBar.MessageDrawable;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.theme.ITheme;
 import org.telegram.ui.ChatBackgroundDrawable;
 
 import java.util.List;
 
-public class ThemeSmallPreviewView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+public class ThemeSmallPreviewView extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
 
     private final static int PATTERN_BITMAP_MAXWIDTH = 120;
     private final static int PATTERN_BITMAP_MAXHEIGHT = 140;
@@ -101,7 +103,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
         this.resourcesProvider = resourcesProvider;
         this.avatarImageReceiver = new ImageReceiver(this);
         this.avatarImageReceiver.setRoundRadius(AndroidUtilities.dp(8));
-        setBackgroundColor(getThemedColor(Theme.key_dialogBackgroundGray));
+        ThemeBind.backgroundColor(this, Theme.key_dialogBackgroundGray, resourcesProvider);
         backupImageView = new BackupImageView(context);
         backupImageView.getImageReceiver().setCrossfadeWithOldImage(true);
         backupImageView.getImageReceiver().setAllowStartLottieAnimation(false);
@@ -147,8 +149,8 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
         clipPath.addRoundRect(rectF, INNER_RADIUS, INNER_RADIUS, Path.Direction.CW);
     }
 
-    Theme.MessageDrawable messageDrawableOut = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, true, false);
-    Theme.MessageDrawable messageDrawableIn = new Theme.MessageDrawable(Theme.MessageDrawable.TYPE_TEXT, false, false);
+    MessageDrawable messageDrawableOut = new MessageDrawable(MessageDrawable.TYPE_TEXT, true, false);
+    MessageDrawable messageDrawableIn = new MessageDrawable(MessageDrawable.TYPE_TEXT, false, false);
 
     @Override
     protected void dispatchDraw(Canvas canvas) {
@@ -185,8 +187,8 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
         super.dispatchDraw(canvas);
     }
 
-    public TLRPC.WallPaper fallbackWallpaper;
-    public void setFallbackWallpaper(TLRPC.WallPaper wallPaper) {
+    public TLGen_WallPaper fallbackWallpaper;
+    public void setFallbackWallpaper(TLGen_WallPaper wallPaper) {
         if (fallbackWallpaper != wallPaper) {
             this.fallbackWallpaper = wallPaper;
             if (chatThemeItem != null && (chatThemeItem.chatTheme == null || chatThemeItem.chatTheme.wallpaper == null)) {
@@ -246,7 +248,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
                 thumb = Emoji.getEmojiDrawable(item.chatTheme.getEmoticon());
             }
             backupImageView.setImage(ImageLocation.getForDocument(document), "50_50", thumb, null);
-            TLRPC.WallPaper wallPaper = item.chatTheme.wallpaper;
+            TLGen_WallPaper wallPaper = item.chatTheme.wallpaper;
             if (wallPaper == null) {
                 wallPaper = fallbackWallpaper;
             }
@@ -280,7 +282,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
             updatePreviewBackground(themeDrawable);
             final long themeId = item.chatTheme.getThemeId(lastThemeIndex);
             if (themeId != 0) {
-                TLRPC.WallPaper wallPaper = item.chatTheme.getWallpaper(lastThemeIndex);
+                TLGen_WallPaper wallPaper = item.chatTheme.getWallpaper(lastThemeIndex);
                 if (wallPaper != null) {
                     final int intensity = wallPaper.settings.intensity;
                     item.chatTheme.loadWallpaperThumb(lastThemeIndex, result -> {
@@ -303,7 +305,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
                 }
 
                 if (accent != null && accent.info != null && accent.info.settings.size() > 0) {
-                    TLRPC.WallPaper wallPaper = accent.info.settings.get(0).wallpaper;
+                    TLGen_WallPaper wallPaper = accent.info.settings.get(0).wallpaper;
 
                     if (wallPaper != null && wallPaper.document != null) {
                         TLRPC.Document wallpaperDocument = wallPaper.document;
@@ -420,6 +422,19 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
     }
 
     @Override
+    public void updateColors() {
+        try {
+            backgroundFillPaint.setColor(getThemedColor(Theme.key_dialogBackgroundGray));
+            if (noThemeTextPaint != null) {
+                noThemeTextPaint.setColor(getThemedColor(Theme.key_chat_emojiPanelTrendingDescription));
+            }
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    @Override
     public void setBackgroundColor(int color) {
         backgroundFillPaint.setColor(getThemedColor(Theme.key_dialogBackgroundGray));
         if (noThemeTextPaint != null) {
@@ -466,7 +481,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
 
         if (iTheme != null && iTheme.getThemeId() != 0) {
             int index = chatThemeItem.chatTheme.getSettingsIndex(chatThemeItem.themeIndex);
-            TLRPC.ThemeSettings themeSettings = iTheme.getThemeSettings(index);
+            TLGen_ThemeSettings themeSettings = iTheme.getThemeSettings(index);
             fillOutBubblePaint(themeDrawable.outBubblePaintSecond, themeSettings.message_colors);
 
             themeDrawable.outBubblePaintSecond.setAlpha(255);
@@ -491,8 +506,8 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
 
         Drawable drawable;
         if (settingsIndex >= 0) {
-            TLRPC.ThemeSettings themeSettings = theme.getThemeSettings(settingsIndex);
-            TLRPC.WallPaperSettings wallPaperSettings = themeSettings.wallpaper.settings;
+            TLGen_ThemeSettings themeSettings = theme.getThemeSettings(settingsIndex);
+            TLGen_WallPaperSettings wallPaperSettings = themeSettings.wallpaper.settings;
             color1 = wallPaperSettings.background_color;
             color2 = wallPaperSettings.second_background_color;
             color3 = wallPaperSettings.third_background_color;
@@ -769,7 +784,7 @@ public class ThemeSmallPreviewView extends FrameLayout implements NotificationCe
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.emojiLoaded);
+        NotificationCenter.getGlobalInstance().addWeakObserver(this, NotificationCenter.emojiLoaded);
         attached = true;
         if (chatBackgroundDrawable != null) {
             chatBackgroundDrawable.onAttachedToWindow(ThemeSmallPreviewView.this);

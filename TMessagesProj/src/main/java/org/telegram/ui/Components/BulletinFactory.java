@@ -46,9 +46,11 @@ import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PeerColorActivity;
@@ -85,6 +87,9 @@ public final class BulletinFactory {
         if (baseFragment.visibleDialog instanceof BottomSheet) {
             return BulletinFactory.of(((BottomSheet) baseFragment.visibleDialog).container, baseFragment.getResourceProvider());
         }
+        if (baseFragment.visibleDialog instanceof AttachSheetDialog) {
+            return BulletinFactory.of(((AttachSheetDialog) baseFragment.visibleDialog).container, baseFragment.getResourceProvider());
+        }
         return BulletinFactory.of(baseFragment);
     }
 
@@ -93,8 +98,19 @@ public final class BulletinFactory {
         if (error == null) {
             return createErrorBulletin(LocaleController.formatString(R.string.UnknownError));
         } else {
-            return createErrorBulletin(LocaleController.formatString(R.string.UnknownErrorCode, error.text));
+            return createErrorBulletin(errorText(error.text));
         }
+    }
+
+    /** The text of a server error: the codes the app can tell in words, "An error occurred: CODE" for the others. */
+    public static String errorText(String code) {
+        if ("STARGIFT_ALREADY_TRANSFERRED".equals(code)) {
+            return LocaleController.getString(R.string.GiftErrorAlreadyTransferred);
+        }
+        if ("COLLECTIBLE_INVALID".equals(code) || "COLLECTIBLE_NOT_FOUND".equals(code)) {
+            return LocaleController.getString(R.string.FragmentCollectibleErrorNotFound);
+        }
+        return LocaleController.formatString(R.string.UnknownErrorCode, code);
     }
 
     public void showForError(TLRPC.TL_error error) {
@@ -107,7 +123,7 @@ public final class BulletinFactory {
             b.hideAfterBottomSheet = false;
             b.show(top);
         } else if (error.code != 406) {
-            Bulletin b = createErrorBulletin(LocaleController.formatString(R.string.UnknownErrorCode, error.text));
+            Bulletin b = createErrorBulletin(errorText(error.text));
             b.hideAfterBottomSheet = false;
             b.show(top);
         }
@@ -122,16 +138,43 @@ public final class BulletinFactory {
             b.hideAfterBottomSheet = false;
             b.show(top);
         } else {
-            Bulletin b = createErrorBulletin(LocaleController.formatString(R.string.UnknownErrorCode, errorCode));
+            Bulletin b = createErrorBulletin(errorText(errorCode));
             b.hideAfterBottomSheet = false;
             b.show(top);
         }
+    }
+    public void showForError(Throwable error) {
+        showForError(error, false);
+    }
+    public void showForError(Throwable error, boolean top) {
+        if (!LaunchActivity.isActive) return;
+        final String errorText = error == null ? "null" : error.getLocalizedMessage();
+        Bulletin b = createErrorBulletin(LocaleController.formatString(R.string.UnknownErrorCode, errorText));
+        b.hideAfterBottomSheet = false;
+        b.show(top);
+    }
+
+
+    public static void showError(String error) {
+        if (!LaunchActivity.isActive) return;
+        global().createErrorBulletin(errorText(error)).show();
+    }
+    public static void showError(String error, FrameLayout topContainer, Theme.ResourcesProvider resourcesProvider) {
+        if (!LaunchActivity.isActive) return;
+        if (topContainer == null) {
+            showError(error);
+            return;
+        }
+        Bulletin bulletin = of(topContainer, resourcesProvider)
+                .createErrorBulletin(errorText(error));
+        bulletin.hideAfterBottomSheet = false;
+        bulletin.show();
     }
 
     public static void showError(TLRPC.TL_error error) {
         if (!LaunchActivity.isActive) return;
         if (error != null && error.code == 406) return;
-        global().createErrorBulletin(LocaleController.formatString(R.string.UnknownErrorCode, error.text)).show();
+        global().createErrorBulletin(errorText(error.text)).show();
     }
 
     public enum FileType {
@@ -461,6 +504,18 @@ public final class BulletinFactory {
         return create(layout, Bulletin.DURATION_LONG);
     }
 
+    public Bulletin createSimpleBulletin(int iconRawId, CharSequence text, boolean pillStyle) {
+        if (!pillStyle) return createSimpleBulletin(iconRawId, text);
+        return create(new PillBulletinLayout(getContext(), resourcesProvider, iconRawId, text), 1780)
+                .setPillStyle(true).setTag(Bulletin.TAG_CHANNEL_MEMBERSHIP);
+    }
+
+    public Bulletin createSimpleBulletin(Drawable drawable, CharSequence text, boolean pillStyle) {
+        if (!pillStyle) return createSimpleBulletin(drawable, text);
+        return create(new PillBulletinLayout(getContext(), resourcesProvider, drawable, text), 1780)
+                .setPillStyle(true).setTag(Bulletin.TAG_CHANNEL_MEMBERSHIP);
+    }
+
     public Bulletin createSimpleBulletin(Drawable drawable, CharSequence text) {
         final Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), resourcesProvider);
         layout.imageView.setImageDrawable(drawable);
@@ -681,7 +736,7 @@ public final class BulletinFactory {
         return create(layout, Bulletin.DURATION_PROLONG);
     }
 
-    public Bulletin createUsersAddedBulletin(ArrayList<TLRPC.User> users, TLRPC.Chat chat) {
+    public Bulletin createUsersAddedBulletin(ArrayList<TLGen_User> users, TLGen_Chat chat) {
         CharSequence text;
         if (users == null || users.size() == 0) {
             text = null;
@@ -726,7 +781,7 @@ public final class BulletinFactory {
     public Bulletin createEmojiBulletin(TLRPC.Document document, CharSequence text) {
         final Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         layout.textView.setText(text);
@@ -739,7 +794,7 @@ public final class BulletinFactory {
     public Bulletin createEmojiBulletin(TLRPC.Document document, CharSequence text, CharSequence subtext) {
         final Bulletin.TwoLineLottieLayout layout = new Bulletin.TwoLineLottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         layout.titleTextView.setText(text);
@@ -750,7 +805,7 @@ public final class BulletinFactory {
     public Bulletin createEmojiBulletin(TLRPC.Document document, CharSequence text, CharSequence subtext, CharSequence buttonText, Runnable onButtonClick) {
         final Bulletin.TwoLineLottieLayout layout = new Bulletin.TwoLineLottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         layout.titleTextView.setText(text);
@@ -762,7 +817,7 @@ public final class BulletinFactory {
     public Bulletin createStaticEmojiBulletin(TLRPC.Document document, CharSequence text) {
         final Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         layout.imageView.stopAnimation();
@@ -776,7 +831,7 @@ public final class BulletinFactory {
     public Bulletin createEmojiBulletin(TLRPC.Document document, CharSequence text, CharSequence button, Runnable onButtonClick) {
         final Bulletin.LottieLayout layout = new Bulletin.LottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         if (layout.imageView.getImageReceiver() != null) {
@@ -793,7 +848,7 @@ public final class BulletinFactory {
     public Bulletin createEmojiLoadingBulletin(TLRPC.Document document, CharSequence text, CharSequence button, Runnable onButtonClick) {
         final Bulletin.LoadingLottieLayout layout = new Bulletin.LoadingLottieLayout(getContext(), resourcesProvider);
         if (MessageObject.isTextColorEmoji(document)) {
-            layout.imageView.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_undo_infoColor), PorterDuff.Mode.SRC_IN));
+            ThemeBind.colorFilter(layout.imageView, Theme.key_undo_infoColor, PorterDuff.Mode.SRC_IN);
         }
         layout.setAnimation(document, 36, 36);
         layout.textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -811,8 +866,8 @@ public final class BulletinFactory {
     public static final int CONTAINS_EMOJI_IN_TOPIC = 1;
     public static final int CONTAINS_EMOJI_IN_STORY = 2;
 
-    public Bulletin createContainsEmojiBulletin(TLRPC.Document document, int type, Utilities.Callback<TLRPC.InputStickerSet> openSet) {
-        TLRPC.InputStickerSet inputStickerSet = MessageObject.getInputStickerSet(document);
+    public Bulletin createContainsEmojiBulletin(TLRPC.Document document, int type, Utilities.Callback<TLGen_InputStickerSet> openSet) {
+        TLGen_InputStickerSet inputStickerSet = MessageObject.getInputStickerSet(document);
         if (inputStickerSet == null) {
             return null;
         }
@@ -1284,10 +1339,10 @@ public final class BulletinFactory {
                 layout.setAnimation(R.raw.saved_messages, 30, 30);
             } else {
                 if (DialogObject.isChatDialog(did)) {
-                    TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-did);
+                    TLGen_Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-did);
                     text = AndroidUtilities.replaceTags(LocaleController.formatString("InvLinkToGroup", R.string.InvLinkToGroup, chat.title));
                 } else {
-                    TLRPC.User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(did);
+                    TLGen_User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(did);
                     text = AndroidUtilities.replaceTags(LocaleController.formatString("InvLinkToUser", R.string.InvLinkToUser, UserObject.getFirstName(user)));
                 }
                 layout.setAnimation(R.raw.forward, 30, 30);
@@ -1392,7 +1447,7 @@ public final class BulletinFactory {
                 };
 
                 if (DialogObject.isChatDialog(did)) {
-                    TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-did);
+                    TLGen_Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(-did);
                     if (messagesCount <= 1) {
                         if (fragment != null) {
                             text = AndroidUtilities.replaceSingleTag(LocaleController.formatString(R.string.FwdMessageToGroup, chat.title), -1, AndroidUtilities.REPLACING_TAG_TYPE_LINKBOLD, onClick);
@@ -1407,7 +1462,7 @@ public final class BulletinFactory {
                         }
                     }
                 } else {
-                    final TLRPC.User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(did);
+                    final TLGen_User user = MessagesController.getInstance(UserConfig.selectedAccount).getUser(did);
                     if (messagesCount <= 1) {
                         final @StringRes int res = hasUndoButton ? R.string.FwdMessageToUserShort : R.string.FwdMessageToUser;
                         if (fragment != null) {
@@ -1471,7 +1526,7 @@ public final class BulletinFactory {
     }
 
     @CheckResult
-    public static Bulletin createRemoveFromChatBulletin(BaseFragment fragment, TLRPC.User user, String chatName) {
+    public static Bulletin createRemoveFromChatBulletin(BaseFragment fragment, TLGen_User user, String chatName) {
         final Bulletin.LottieLayout layout = new Bulletin.LottieLayout(fragment.getParentActivity(), fragment.getResourceProvider());
         layout.setAnimation(R.raw.ic_ban, "Hand");
         String name;

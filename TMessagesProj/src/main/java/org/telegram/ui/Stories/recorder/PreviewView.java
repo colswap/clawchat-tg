@@ -41,7 +41,7 @@ import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 
-import com.google.android.exoplayer2.C;
+import androidx.media3.common.C;
 import com.google.zxing.common.detector.MathUtils;
 
 import org.telegram.messenger.AndroidUtilities;
@@ -53,6 +53,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.EmojiThemes;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.theme.ThemeKey;
@@ -61,7 +62,7 @@ import org.telegram.ui.Components.AnimatedFloat;
 import org.telegram.ui.Components.BlurringShader;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.MotionBackgroundDrawable;
+import org.telegram.utils.wallpaper.drawable.MotionBackgroundDrawable;
 import org.telegram.ui.Components.Paint.Views.RoundView;
 import org.telegram.ui.Components.PhotoFilterView;
 import org.telegram.ui.Components.VideoEditTextureView;
@@ -248,11 +249,6 @@ public class PreviewView extends FrameLayout {
                 public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
                     invalidateTextureViewHolder();
                 }
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
-                }
             });
             audioPlayer.preparePlayer(Uri.fromFile(new File(entry.audioPath)), "other");
             checkVolumes();
@@ -281,7 +277,7 @@ public class PreviewView extends FrameLayout {
             } else {
                 final TLRPC.Document audioDocument = messageObject.getDocument();
                 if (audioDocument != null && audioDocument.id != 0) {
-                    entry.audioDocument = new TLRPC.TL_inputDocument();
+                    entry.audioDocument = new TLGen_InputDocument_inputDocument();
                     entry.audioDocument.id = audioDocument.id;
                     entry.audioDocument.file_reference = audioDocument.file_reference;
                     entry.audioDocument.access_hash = audioDocument.access_hash;
@@ -374,6 +370,11 @@ public class PreviewView extends FrameLayout {
             }
             finalSeekPosition = position;
         }
+    }
+
+    /** The video can be seeked in (see VideoPlayer.isSeekable); true with no video. */
+    public boolean isSeekable() {
+        return videoPlayer == null || videoPlayer.isSeekable();
     }
 
     public long getCurrentPosition() {
@@ -702,7 +703,7 @@ public class PreviewView extends FrameLayout {
                         } else {
                             return BitmapFactory.decodeFile(path, opts);
                         }
-                    }, rw, rh, false, false);
+                    }, rw, rh, !entry.isVideo ? entry.orientation : 0, false, !entry.isVideo);
                     setupMatrix[0] = false;
                 }
             }
@@ -895,11 +896,6 @@ public class PreviewView extends FrameLayout {
                 public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {
                     invalidateTextureViewHolder();
                 }
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
-                }
             });
 
             if (textureView != null) {
@@ -1081,14 +1077,6 @@ public class PreviewView extends FrameLayout {
                 @Override
                 public void onRenderedFirstFrame() {
 
-                }
-
-                @Override
-                public void onSurfaceTextureUpdated(SurfaceTexture surfaceTexture) {}
-
-                @Override
-                public boolean onSurfaceDestroyed(SurfaceTexture surfaceTexture) {
-                    return false;
                 }
             });
 
@@ -1838,14 +1826,14 @@ public class PreviewView extends FrameLayout {
         if (dialogId == Long.MIN_VALUE) {
             return null;
         }
-        TLRPC.WallPaper wallpaper = null;
+        TLGen_WallPaper wallpaper = null;
         if (dialogId >= 0) {
-            TLRPC.UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
+            TLGen_UserFull userFull = MessagesController.getInstance(currentAccount).getUserFull(dialogId);
             if (userFull != null) {
                 wallpaper = userFull.wallpaper;
             }
         } else {
-            TLRPC.ChatFull chatFull = MessagesController.getInstance(currentAccount).getChatFull(-dialogId);
+            TLGen_ChatFull chatFull = MessagesController.getInstance(currentAccount).getChatFull(-dialogId);
             if (chatFull != null) {
                 wallpaper = chatFull.wallpaper;
             }
@@ -1853,7 +1841,7 @@ public class PreviewView extends FrameLayout {
         return getBackgroundDrawable(prevDrawable, currentAccount, wallpaper, isDark);
     }
 
-    public static Drawable getBackgroundDrawable(Drawable prevDrawable, int currentAccount, TLRPC.WallPaper wallpaper, boolean isDark) {
+    public static Drawable getBackgroundDrawable(Drawable prevDrawable, int currentAccount, TLGen_WallPaper wallpaper, boolean isDark) {
         if (wallpaper != null && TextUtils.isEmpty(ChatThemeController.getWallpaperEmoticon(wallpaper))) {
             return ChatBackgroundDrawable.getOrCreate(prevDrawable, wallpaper, isDark);
         }
@@ -2003,7 +1991,6 @@ public class PreviewView extends FrameLayout {
             int gradientColor3 = currentColors.get(Theme.key_chat_wallpaper_gradient_to3, Theme.getColor(Theme.key_chat_wallpaper_gradient_to3));
 
             MotionBackgroundDrawable motionDrawable = new MotionBackgroundDrawable();
-            motionDrawable.isPreview = preview;
             motionDrawable.setPatternBitmap(chatTheme.getWallpaper(isDark ? 1 : 0).settings.intensity);
             motionDrawable.setColors(backgroundColor, gradientColor1, gradientColor2, gradientColor3, 0,true);
             motionDrawable.setPhase(prevPhase);

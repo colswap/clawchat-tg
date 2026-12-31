@@ -23,6 +23,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
@@ -36,25 +37,25 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.SvgHelper;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.WebFile;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedColor;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ChatAttachAlertLocationLayout;
-import org.telegram.ui.Components.CircularProgressDrawable;
 import org.telegram.ui.Components.ClipRoundedDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -67,8 +68,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     private UniversalRecyclerView listView;
 
     private static final int done_button = 1;
-    private CrossfadeDrawable doneButtonDrawable;
-    private ActionBarMenuItem doneButton;
+    private SimpleActionBarDoneButton doneButton;
 
     private boolean ignoreEditText;
     private FrameLayout editTextContainer;
@@ -81,11 +81,16 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     final int MAX_NAME_LENGTH = 96;
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(getString(R.string.BusinessLocation));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setTitle(getString(R.string.BusinessLocation));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -98,15 +103,10 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             }
         });
 
-        Drawable checkmark = context.getResources().getDrawable(R.drawable.ic_ab_done).mutate();
-        checkmark.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultIcon), PorterDuff.Mode.MULTIPLY));
-        doneButtonDrawable = new CrossfadeDrawable(checkmark, new CircularProgressDrawable(Theme.getColor(Theme.key_actionBarDefaultIcon)));
-        doneButton = actionBar.createMenu().addItemWithWidth(done_button, doneButtonDrawable, AndroidUtilities.dp(56), LocaleController.getString(R.string.Done));
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
         checkDone(false);
 
         FrameLayout contentView = new FrameLayout(context);
-        contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-
         editText = new EditTextBoldCursor(getContext()) {
             AnimatedColor limitColor = new AnimatedColor(this);
             private int limitCount;
@@ -139,8 +139,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             }
         };
         editText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-        editText.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
-        editText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.hintTextColor(editText, Theme.key_windowBackgroundWhiteHintText);
+        ThemeBind.textColor(editText, Theme.key_windowBackgroundWhiteBlackText);
         editText.setBackgroundDrawable(null);
         editText.setMaxLines(5);
         editText.setSingleLine(false);
@@ -148,7 +148,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         editText.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
         editText.setInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
         editText.setHint(getString(R.string.BusinessLocationAddress));
-        editText.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.cursorColor(editText, Theme.key_windowBackgroundWhiteBlackText);
         editText.setCursorSize(dp(19));
         editText.setCursorWidth(1.5f);
         editText.addTextChangedListener(new TextWatcher() {
@@ -181,7 +181,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         });
         editTextContainer = new FrameLayout(context);
         editTextContainer.addView(editText, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.TOP, 21, 15, 21, 15));
-        editTextContainer.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(editTextContainer, Theme.key_windowBackgroundWhite, getResourceProvider());
         if (editText != null) {
             ignoreEditText = true;
             editText.setText(address);
@@ -218,7 +218,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         svgThumb.setParent(mapPreview.getImageReceiver());
         mapLoadingDrawable = new ClipRoundedDrawable(svgThumb);
         mapLoadingDrawable.setCallback(mapPreview);
-        mapPreview.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundWhite));
+        ThemeBind.backgroundColor(mapPreview, Theme.key_windowBackgroundWhite, getResourceProvider());
 
         mapMarker = new View(context) {
             final Drawable pin = getContext().getResources().getDrawable(R.drawable.map_pin_photo).mutate();
@@ -249,9 +249,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, null);
         listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.adapter.setApplyBackground(false);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        actionBar.setAdaptiveBackground(listView, true);
 
         setValue();
 
@@ -260,7 +260,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.userInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         return super.onFragmentCreate();
     }
 
@@ -282,7 +282,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if (valueSet) return;
 
         final long selfId = getUserConfig().getClientUserId();
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(selfId);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(selfId);
         if (userFull == null) {
             getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, getClassGuid());
             return;
@@ -324,8 +324,8 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         }
     }
 
-    private TLRPC.TL_businessLocation currentLocation;
-    private TLRPC.GeoPoint geo;
+    private TLGen_BusinessLocation currentLocation;
+    private TLGen_GeoPoint geo;
     private String address;
     private boolean mapAddress;
 
@@ -333,7 +333,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if ((geo != null || !TextUtils.isEmpty(address)) != (currentLocation != null)) {
             return true;
         }
-        if ((geo != null || !TextUtils.isEmpty(address)) != (currentLocation != null && !(currentLocation.geo_point instanceof TLRPC.TL_geoPointEmpty))) {
+        if ((geo != null || !TextUtils.isEmpty(address)) != (currentLocation != null && !(currentLocation.geo_point instanceof TLGen_GeoPoint_geoPointEmpty))) {
             return true;
         }
         if (!TextUtils.equals(address, currentLocation != null ? currentLocation.address : "")) {
@@ -342,7 +342,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
         if ((geo != null) != (currentLocation != null && currentLocation.geo_point != null)) {
             return true;
         }
-        if (geo != null && (currentLocation == null || currentLocation.geo_point == null || !(currentLocation.geo_point instanceof TLRPC.TL_geoPointEmpty) && (geo.lat != currentLocation.geo_point.lat || geo._long != currentLocation.geo_point._long))) {
+        if (geo != null && (currentLocation == null || currentLocation.geo_point == null || !(currentLocation.geo_point instanceof TLGen_GeoPoint_geoPointEmpty) && (geo.lat != currentLocation.geo_point.lat || geo._long != currentLocation.geo_point._long))) {
             return true;
         }
         return false;
@@ -351,14 +351,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     private void checkDone(boolean animated) {
         if (doneButton == null) return;
         final boolean hasChanges = hasChanges();
-        doneButton.setEnabled(hasChanges);
-        if (animated) {
-            doneButton.animate().alpha(hasChanges ? 1.0f : 0.0f).scaleX(hasChanges ? 1.0f : 0.0f).scaleY(hasChanges ? 1.0f : 0.0f).setDuration(180).start();
-        } else {
-            doneButton.setAlpha(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleX(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleY(hasChanges ? 1.0f : 0.0f);
-        }
+        doneButton.setActive(hasChanges, animated);
         if (listView != null && listView.adapter != null && clearVisible != (currentLocation != null && (geo != null || !TextUtils.isEmpty(address)))) {
             listView.adapter.update(true);
         }
@@ -366,7 +359,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
     private int shiftDp = -4;
     private void processDone() {
-        if (doneButtonDrawable.getProgress() > 0f) return;
+        if (doneButton.isLoading()) return;
 
         final boolean empty = geo == null && TextUtils.isEmpty(address);
         if (!empty) {
@@ -383,26 +376,24 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             }
         }
 
-        doneButtonDrawable.animateToProgress(1f);
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-        TL_account.updateBusinessLocation req = new TL_account.updateBusinessLocation();
+        doneButton.setLoading(true, true);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+        TLMethod_account_updateBusinessLocation req = new TLMethod_account_updateBusinessLocation();
         if (!empty) {
             if (geo != null) {
-                req.flags |= 2;
-                req.geo_point = new TLRPC.TL_inputGeoPoint();
+                req.geo_point = new TLGen_InputGeoPoint_inputGeoPoint();
                 req.geo_point.lat = geo.lat;
                 req.geo_point._long = geo._long;
             }
-            req.flags |= 1;
             req.address = address;
 
             if (userFull != null) {
                 userFull.flags2 |= 2;
-                userFull.business_location = new TLRPC.TL_businessLocation();
+                userFull.business_location = new TLGen_BusinessLocation();
                 userFull.business_location.address = address;
                 if (geo != null) {
                     userFull.business_location.flags |= 1;
-                    userFull.business_location.geo_point = new TLRPC.TL_geoPoint();
+                    userFull.business_location.geo_point = new TLGen_GeoPoint_geoPoint();
                     userFull.business_location.geo_point.lat = geo.lat;
                     userFull.business_location.geo_point._long = geo._long;
                 }
@@ -416,10 +407,10 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
 
         getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (err != null) {
-                doneButtonDrawable.animateToProgress(0f);
+                doneButton.setLoading(false, true);
                 BulletinFactory.showError(err);
-            } else if (res instanceof TLRPC.TL_boolFalse) {
-                doneButtonDrawable.animateToProgress(0f);
+            } else if (TLGen_Bool.boolFalse.is(res)) {
+                doneButton.setLoading(false, true);
                 BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
             } else {
                 finishFragment();
@@ -483,18 +474,18 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
             builder.setTitle(LocaleController.getString(R.string.BusinessLocationClearTitle));
             builder.setMessage(LocaleController.getString(R.string.BusinessLocationClearMessage));
             builder.setPositiveButton(LocaleController.getString(R.string.Remove), (di, w) -> {
-                doneButtonDrawable.animateToProgress(1f);
-                TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-                TL_account.updateBusinessLocation req = new TL_account.updateBusinessLocation();
+                doneButton.setLoading(true, true);
+                TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+                TLMethod_account_updateBusinessLocation req = new TLMethod_account_updateBusinessLocation();
                 if (userFull != null) {
                     userFull.business_location = null;
                     userFull.flags2 &=~ 2;
                 }
                 getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
-                    doneButtonDrawable.animateToProgress(0f);
+                    doneButton.setLoading(false, true);
                     if (err != null) {
                         BulletinFactory.showError(err);
-                    } else if (res instanceof TLRPC.TL_boolFalse) {
+                    } else if (TLGen_Bool.boolFalse.is(res)) {
                         BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
                     } else {
                         finishFragment();
@@ -509,7 +500,7 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     private void showLocationAlert() {
         org.telegram.ui.LocationActivity fragment = new org.telegram.ui.LocationActivity(ChatAttachAlertLocationLayout.LOCATION_TYPE_BIZ);
         if (geo != null) {
-            TLRPC.TL_channelLocation initialLocation = new TLRPC.TL_channelLocation();
+            TLGen_ChannelLocation_channelLocation initialLocation = new TLGen_ChannelLocation_channelLocation();
             initialLocation.address = address;
             initialLocation.geo_point = geo;
             fragment.setInitialLocation(initialLocation);
@@ -541,9 +532,9 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
                     List<Address> addresses = geocoder.getFromLocationName(address, 1);
                     if (!addresses.isEmpty()) {
                         Address geoAddress = addresses.get(0);
-                        TLRPC.TL_channelLocation initialLocation = new TLRPC.TL_channelLocation();
+                        TLGen_ChannelLocation_channelLocation initialLocation = new TLGen_ChannelLocation_channelLocation();
                         initialLocation.address = address;
-                        initialLocation.geo_point = new TLRPC.TL_geoPoint();
+                        initialLocation.geo_point = new TLGen_GeoPoint_geoPoint();
                         initialLocation.geo_point.lat = geoAddress.getLatitude();
                         initialLocation.geo_point._long = geoAddress.getLongitude();
                         fragment.setInitialLocation(initialLocation);
@@ -565,9 +556,11 @@ public class LocationActivity extends BaseFragment implements NotificationCenter
     public boolean isSupportEdgeToEdge() {
         return true;
     }
+
+    @Nullable
     @Override
-    public void onInsets(int left, int top, int right, int bottom) {
-        listView.setPadding(0, 0, 0, bottom);
-        listView.setClipToPadding(false);
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
     }
+
 }

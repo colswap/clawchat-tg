@@ -13,12 +13,13 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
-import org.telegram.tgnet.tl.TL_stars;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 
-public class StarRatingView extends View {
+public class StarRatingView extends View implements Theme.Colorable {
     private final BadgeLevelDrawable drawable;
     private final Colors colors = new Colors();
 
@@ -54,7 +55,7 @@ public class StarRatingView extends View {
         this.delegate = delegate;
     }
 
-    public void set(TL_stars.Tl_starsRating starsRating) {
+    public void set(TLGen_StarsRating starsRating) {
         isVisibleInternal = starsRating != null;
         checkVisibility();
         if (starsRating == null) {
@@ -129,6 +130,16 @@ public class StarRatingView extends View {
 
 
     /**/
+
+    @Override
+    public void updateColors() {
+        try {
+            colors.update(colors.peerColor);
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     public void updateColors(MessagesController.PeerColor peerColor) {
         colors.update(peerColor);

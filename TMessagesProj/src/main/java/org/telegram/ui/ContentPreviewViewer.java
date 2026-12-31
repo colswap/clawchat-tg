@@ -48,8 +48,8 @@ import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -75,12 +75,14 @@ import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.messenger.WebFile;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.ActionBarMenuSubItem;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.ContextLinkCell;
 import org.telegram.ui.Cells.StickerCell;
 import org.telegram.ui.Cells.StickerEmojiCell;
@@ -103,7 +105,7 @@ import org.telegram.ui.Components.StickersDialogs;
 import org.telegram.ui.Components.SuggestEmojiView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.color.impl.BlurredBackgroundProviderImpl;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceBitmap;
+import org.telegram.utils.glass.source.GlassSourceBitmap;
 import org.telegram.ui.Components.blur3.utils.Blur3Utils;
 import org.telegram.ui.Components.chat.ViewPositionWatcher;
 import org.telegram.ui.Components.poll.RecentVotersCell;
@@ -143,7 +145,7 @@ public class ContentPreviewViewer {
             return true;
         }
 
-        default void openSet(TLRPC.InputStickerSet set, boolean clearInputField) {
+        default void openSet(TLGen_InputStickerSet set, boolean clearInputField) {
 
         }
 
@@ -334,11 +336,11 @@ public class ContentPreviewViewer {
 
     private boolean isRecentSticker;
 
-    private WindowInsetsCompat lastInsets;
+    private Insets lastInsets = Insets.NONE;
 
     private int currentAccount;
 
-    private final BlurredBackgroundSourceBitmap scrimBlur3SourceBitmap = new BlurredBackgroundSourceBitmap();
+    private final GlassSourceBitmap scrimBlur3SourceBitmap = new GlassSourceBitmap();
     private final BlurredBackgroundDrawableViewFactory scrimBlur3Factory = new BlurredBackgroundDrawableViewFactory(scrimBlur3SourceBitmap);
 
     private ColorDrawable backgroundDrawable = new ColorDrawable(0x71000000);
@@ -378,7 +380,7 @@ public class ContentPreviewViewer {
             return false;
         }
 
-        final TLRPC.PollAnswerVoters voters = MessageObject.getPollResult(poll, pollAnswer.option);
+        final TLGen_PollAnswerVoters voters = MessageObject.getPollResult(poll, pollAnswer.option);
         final boolean showFullVotersList = voters != null && voters.voters > 0 && MessageObject.canShowVotersList(poll);
         return true;
     }
@@ -393,7 +395,7 @@ public class ContentPreviewViewer {
             return false;
         }
 
-        final TLRPC.PollAnswerVoters voters = MessageObject.getPollResult(poll, pollAnswer.option);
+        final TLGen_PollAnswerVoters voters = MessageObject.getPollResult(poll, pollAnswer.option);
         final boolean showFullVotersList = voters != null && voters.voters > 0 && MessageObject.canShowVotersList(poll);
 
         final boolean addVote = !MessageObject.isVoted(poll) && !poll.poll.closed && !delegate.isInScheduleMode();
@@ -432,13 +434,13 @@ public class ContentPreviewViewer {
             item.setText(LocaleController.formatPluralString("PollVotesCount", voters.voters));
             item.setRecentVoters(voters.recent_voters, false);
             item.setLayoutParams(LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48));
-            item.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_dialogButtonSelector), 12, 0));
+            ThemeBind.selectorBackground(item, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_dialogButtonSelector), 12, 0), null, ThemeBind.of(Theme.key_dialogButtonSelector), resourcesProvider);
             item.setOnClickListener(v -> previewMenu.getSwipeBack().openForeground(foregroundIndex));
             previewMenu.addView(item);
 
             ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(previewMenu.getContext(), resourcesProvider);
             gap.setTag(R.id.fit_width_tag, 1);
-            gap.setColor(Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f));
+            ThemeBind.backgroundColor(gap, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f), resourcesProvider);
             gap.setLayoutParams(LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
             previewMenu.addView(gap);
         }
@@ -463,7 +465,7 @@ public class ContentPreviewViewer {
         if (!showFullVotersList && (addVote || addUnvote)) {
             ActionBarPopupWindow.GapView gap = new ActionBarPopupWindow.GapView(previewMenu.getContext(), resourcesProvider);
             gap.setTag(R.id.fit_width_tag, 1);
-            gap.setColor(Theme.multAlpha(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider), 0.06f));
+            ThemeBind.backgroundColor(gap, ThemeBind.multAlpha(Theme.key_actionBarDefaultSubmenuItem, 0.06f), resourcesProvider);
             gap.setLayoutParams(LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
             previewMenu.addView(gap);
         }
@@ -511,14 +513,8 @@ public class ContentPreviewViewer {
                     popupWindow.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED);
                     popupWindow.getContentView().setFocusableInTouchMode(true);
 
-                    int insets = 0;
-                    int top;
-                    if (lastInsets != null) {
-                        insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-                        top = lastInsets.getStableInsetTop();
-                    } else {
-                        top = AndroidUtilities.statusBarHeight;
-                    }
+                    int insets = lastInsets.bottom + lastInsets.top;
+                    int top = lastInsets.top;
                     int size = Math.min(containerView.getWidth(), containerView.getHeight() - insets) - AndroidUtilities.dp(40f);
 
 
@@ -598,17 +594,17 @@ public class ContentPreviewViewer {
 
                 FrameLayout backContainer = new FrameLayout(containerView.getContext());
                 LinearLayout linearLayout = new LinearLayout(containerView.getContext());
-                linearLayout.setBackgroundColor(getThemedColor(Theme.key_actionBarDefaultSubmenuBackground));
+                ThemeBind.backgroundColor(linearLayout, Theme.key_actionBarDefaultSubmenuBackground, ContentPreviewViewer.this.resourcesProvider);
                 linearLayout.setOrientation(LinearLayout.VERTICAL);
                 RecyclerListView listView = createMyStickerPacksListView();
                 listView.setOnItemClickListener((view, position) -> {
                     StickerPackNameView stickerPackNameView = (StickerPackNameView) view;
-                    TLRPC.StickerSetCovered stickerSetCovered = stickerPackNameView.getCover();
+                    TLGen_StickerSetCovered stickerSetCovered = stickerPackNameView.getCover();
                     CustomEmojiReactionsWindow reactionsWindow = reactionsLayout.getReactionsWindow();
                     if (reactionsWindow != null && reactionsWindow.isShowing()) {
                         reactionsWindow.dismiss();
                     }
-                    if (stickerSetCovered instanceof TLRPC.TL_stickerSetNoCovered) {
+                    if (stickerSetCovered instanceof TLGen_StickerSetCovered_stickerSetNoCovered) {
                         StickersDialogs.showNameEditorDialog(null, resourcesProvider, containerView.getContext(), (text, whenDone) -> {
                             if (delegate != null) {
                                 delegate.newStickerPackSelected(text, TextUtils.join("", selectedEmojis), whenDone != null ? success -> {
@@ -698,14 +694,8 @@ public class ContentPreviewViewer {
 //                popupWindow.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED);
 //                popupWindow.getContentView().setFocusableInTouchMode(true);
 
-                int insets = 0;
-                int top;
-                if (lastInsets != null) {
-                    insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-                    top = lastInsets.getStableInsetTop();
-                } else {
-                    top = AndroidUtilities.statusBarHeight;
-                }
+                int insets = lastInsets.bottom + lastInsets.top;
+                int top = lastInsets.top;
                 int size = (int) (Math.min(containerView.getWidth(), containerView.getHeight() - insets) / 1.8f);
                 int y = (int) (moveY + Math.max(size / 2 + top, (containerView.getHeight() - insets - keyboardHeight) / 2) + size / 2);
                 y += AndroidUtilities.dp(24 + 60);
@@ -764,7 +754,7 @@ public class ContentPreviewViewer {
                     actions.add(2);
                 }
                 if (delegate != null) {
-                    if (currentStickerSet != null && !(currentStickerSet instanceof TLRPC.TL_inputStickerSetEmpty) && delegate.needOpen()) {
+                    if (currentStickerSet != null && !(currentStickerSet instanceof TLGen_InputStickerSet_inputStickerSetEmpty) && delegate.needOpen()) {
                         items.add(LocaleController.formatString(R.string.ViewPackPreview));
                         icons.add(R.drawable.msg_media);
                         actions.add(1);
@@ -846,9 +836,8 @@ public class ContentPreviewViewer {
                     item.setTag(i);
                     item.setOnClickListener(onItemClickListener);
                     if (actions.get(i) == 8) {
-                        int redColor = getThemedColor(Theme.key_text_RedBold);
-                        item.setColors(redColor, redColor);
-                        item.setSelectorColor(Theme.multAlpha(redColor, .1f));
+                        item.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedBold);
+                        item.setSelectorColorKey(Theme.key_text_RedBold, .1f);
                     }
                 }
                 popupWindow = new ActionBarPopupWindow(previewMenu, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {
@@ -883,14 +872,8 @@ public class ContentPreviewViewer {
                 popupWindow.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED);
                 popupWindow.getContentView().setFocusableInTouchMode(true);
 
-                int insets = 0;
-                int top;
-                if (lastInsets != null) {
-                    insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-                    top = lastInsets.getStableInsetTop();
-                } else {
-                    top = AndroidUtilities.statusBarHeight;
-                }
+                int insets = lastInsets.bottom + lastInsets.top;
+                int top = lastInsets.top;
                 int size;
                 if (currentContentType == CONTENT_TYPE_GIF) {
                     size = Math.min(containerView.getWidth(), containerView.getHeight() - insets) - AndroidUtilities.dp(40f);
@@ -987,8 +970,7 @@ public class ContentPreviewViewer {
                 for (int i = 0; i < items.size(); i++) {
                     ActionBarMenuSubItem item = ActionBarMenuItem.addItem(!hasVoteOptions && i == 0, i == items.size() - 1, previewMenu, icons.get(i), items.get(i), false, resourcesProvider);
                     if (actions.get(i) == 4) {
-                        item.setIconColor(getThemedColor(Theme.key_text_RedRegular));
-                        item.setTextColor(getThemedColor(Theme.key_text_RedBold));
+                        item.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedRegular);
                     }
                     item.setTag(i);
                     item.setOnClickListener(onItemClickListener);
@@ -1015,14 +997,8 @@ public class ContentPreviewViewer {
                 popupWindow.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED);
                 popupWindow.getContentView().setFocusableInTouchMode(true);
 
-                int insets = 0;
-                int top;
-                if (lastInsets != null) {
-                    insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-                    top = lastInsets.getStableInsetTop();
-                } else {
-                    top = AndroidUtilities.statusBarHeight;
-                }
+                int insets = lastInsets.bottom + lastInsets.top;
+                int top = lastInsets.top;
                 int size = Math.min(containerView.getWidth(), containerView.getHeight() - insets) - AndroidUtilities.dp(40f);
 
                 int y = (int) (moveY + Math.max(size / 2 + top + (stickerEmojiLayout != null ? AndroidUtilities.dp(40) : 0), (containerView.getHeight() - insets - keyboardHeight) / 2) + size / 2);
@@ -1118,7 +1094,7 @@ public class ContentPreviewViewer {
                         delegate.gifAddedOrDeleted();
                     } else if (actions.get(which) == 3) {
                         TLRPC.Document document = currentDocument;
-                        TLRPC.BotInlineResult result = inlineResult;
+                        TLGen_BotInlineResult result = inlineResult;
                         Object parent = parentObject;
                         ContentPreviewViewerDelegate stickerPreviewViewerDelegate = delegate;
                         AlertsCreator.createScheduleDatePickerDialog(parentActivity, stickerPreviewViewerDelegate.getDialogId(), (notify, scheduleDate, scheduleRepeatPeriod) -> stickerPreviewViewerDelegate.sendGif(document != null ? document : result, parent, notify, scheduleDate, scheduleRepeatPeriod), resourcesProvider);
@@ -1134,7 +1110,7 @@ public class ContentPreviewViewer {
                     item.setOnClickListener(onItemClickListener);
 
                     if (canDelete && i == items.size() - 1) {
-                        item.setColors(getThemedColor(Theme.key_text_RedBold), getThemedColor(Theme.key_text_RedRegular));
+                        item.setColorKeys(Theme.key_text_RedBold, Theme.key_text_RedRegular);
                     }
                 }
                 popupWindow = new ActionBarPopupWindow(previewMenu, LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT) {
@@ -1159,14 +1135,8 @@ public class ContentPreviewViewer {
                 popupWindow.setInputMethodMode(ActionBarPopupWindow.INPUT_METHOD_NOT_NEEDED);
                 popupWindow.getContentView().setFocusableInTouchMode(true);
 
-                int insets = 0;
-                int top;
-                if (lastInsets != null) {
-                    insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-                    top = lastInsets.getStableInsetTop();
-                } else {
-                    top = AndroidUtilities.statusBarHeight;
-                }
+                int insets = lastInsets.bottom + lastInsets.top;
+                int top = lastInsets.top;
                 int size = Math.min(containerView.getWidth(), containerView.getHeight() - insets) - AndroidUtilities.dp(40f);
 
 
@@ -1291,8 +1261,8 @@ public class ContentPreviewViewer {
     private TLRPC.Document currentDocument;
     private SendMessagesHelper.ImportingSticker importingSticker;
     private String currentQuery;
-    private TLRPC.BotInlineResult inlineResult;
-    private TLRPC.InputStickerSet currentStickerSet;
+    private TLGen_BotInlineResult inlineResult;
+    private TLGen_InputStickerSet currentStickerSet;
     private Object parentObject;
     private Theme.ResourcesProvider resourcesProvider;
 
@@ -1735,7 +1705,7 @@ public class ContentPreviewViewer {
         windowView.setFocusableInTouchMode(true);
         windowView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         ViewCompat.setOnApplyWindowInsetsListener(windowView, (v, insets) -> {
-            lastInsets = insets;
+            lastInsets = AndroidUtilities.getDefaultWindowInsets(insets, false);
             return insets;
         });
 
@@ -1781,11 +1751,7 @@ public class ContentPreviewViewer {
             | WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
 
-        if (Build.VERSION.SDK_INT >= 28) {
-            windowLayoutParams.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
-                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-        }
+        AndroidUtilities.applyEdgeToEdgeLayoutParams(windowLayoutParams);
 
         centerImage.setAspectFit(true);
         centerImage.setInvalidateAll(true);
@@ -1815,11 +1781,11 @@ public class ContentPreviewViewer {
         keyboardHeight = height;
     }
 
-    public void open(TLRPC.Document document, SendMessagesHelper.ImportingSticker sticker, String emojiPath, String query, TLRPC.BotInlineResult botInlineResult, int contentType, boolean isRecent, Object parent, Theme.ResourcesProvider resourcesProvider) {
+    public void open(TLRPC.Document document, SendMessagesHelper.ImportingSticker sticker, String emojiPath, String query, TLGen_BotInlineResult botInlineResult, int contentType, boolean isRecent, Object parent, Theme.ResourcesProvider resourcesProvider) {
         open(document, sticker, emojiPath, query,botInlineResult, contentType, isRecent, parent, resourcesProvider, 0);
     }
 
-    public void open(TLRPC.Document document, SendMessagesHelper.ImportingSticker sticker, String emojiPath, String query, TLRPC.BotInlineResult botInlineResult, int contentType, boolean isRecent, Object parent, Theme.ResourcesProvider resourcesProvider, int menuOpenDelay) {
+    public void open(TLRPC.Document document, SendMessagesHelper.ImportingSticker sticker, String emojiPath, String query, TLGen_BotInlineResult botInlineResult, int contentType, boolean isRecent, Object parent, Theme.ResourcesProvider resourcesProvider, int menuOpenDelay) {
         if (parentActivity == null || windowView == null) {
             return;
         }
@@ -1842,7 +1808,7 @@ public class ContentPreviewViewer {
             effectImage.clearImage();
             drawEffect = false;
             if (document != null) {
-                TLRPC.InputStickerSet newSet = null;
+                TLGen_InputStickerSet newSet = null;
                 for (int a = 0; a < document.attributes.size(); a++) {
                     TLRPC.DocumentAttribute attribute = document.attributes.get(a);
                     if (attribute instanceof TLRPC.TL_documentAttributeSticker && attribute.stickerset != null) {
@@ -1927,7 +1893,7 @@ public class ContentPreviewViewer {
                 if (botInlineResult.content == null) {
                     return;
                 }
-                if (botInlineResult.thumb instanceof TLRPC.TL_webDocument && "video/mp4".equals(botInlineResult.thumb.mime_type)) {
+                if (botInlineResult.thumb instanceof TLGen_WebDocument_webDocument && "video/mp4".equals(botInlineResult.thumb.mime_type)) {
                     centerImage.setImage(ImageLocation.getForWebFile(WebFile.createWithWebDocument(botInlineResult.content)), null, ImageLocation.getForWebFile(WebFile.createWithWebDocument(botInlineResult.thumb)), null, ImageLocation.getForWebFile(WebFile.createWithWebDocument(botInlineResult.thumb)), "90_90_b", null, botInlineResult.content.size, null, "gif" + botInlineResult, 1);
                 } else {
                     centerImage.setImage(ImageLocation.getForWebFile(WebFile.createWithWebDocument(botInlineResult.content)), null, ImageLocation.getForWebFile(WebFile.createWithWebDocument(botInlineResult.thumb)), "90_90_b", botInlineResult.content.size, null, "gif" + botInlineResult, 1);
@@ -2105,14 +2071,8 @@ public class ContentPreviewViewer {
 
         canvas.save();
         int size;
-        int insets = 0;
-        int top;
-        if (lastInsets != null) {
-            insets = lastInsets.getStableInsetBottom() + lastInsets.getStableInsetTop();
-            top = lastInsets.getStableInsetTop();
-        } else {
-            top = AndroidUtilities.statusBarHeight;
-        }
+        int insets = lastInsets.bottom + lastInsets.top;
+        int top = lastInsets.top;
 
         if (currentContentType == CONTENT_TYPE_GIF) {
             size = Math.min(containerView.getWidth(), containerView.getHeight() - insets) - AndroidUtilities.dp(40f);
@@ -2311,16 +2271,16 @@ public class ContentPreviewViewer {
         AndroidUtilities.runOnUIThread(showSheetRunnable, 16);
     }
 
-    private void getMyStickersRemote(TLRPC.TL_messages_getMyStickers request, List<TLRPC.StickerSetCovered> resultList) {
+    private void getMyStickersRemote(TLMethod_messages_getMyStickers request, List<TLGen_StickerSetCovered> resultList) {
         ConnectionsManager.getInstance(currentAccount).sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (error != null) {
                 return;
             }
-            if (response instanceof TLRPC.TL_messages_myStickers) {
-                TLRPC.TL_messages_myStickers myStickers = (TLRPC.TL_messages_myStickers) response;
-                for (TLRPC.StickerSetCovered set : myStickers.sets) {
+            if (response instanceof TLGen_messages_MyStickers) {
+                TLGen_messages_MyStickers myStickers = (TLGen_messages_MyStickers) response;
+                for (TLGen_StickerSetCovered set : myStickers.sets) {
                     if (!set.set.emojis && !set.set.masks) {
-                        TLRPC.TL_inputStickerSetID inputStickerSetID = new TLRPC.TL_inputStickerSetID();
+                        TLGen_InputStickerSet_inputStickerSetID inputStickerSetID = new TLGen_InputStickerSet_inputStickerSetID();
                         inputStickerSetID.id = set.set.id;
                         TLRPC.TL_messages_stickerSet fullSet = MediaDataController.getInstance(currentAccount).getStickerSet(inputStickerSetID, true);
                         if (fullSet == null || fullSet.documents.size() < StickersAlert.STICKERS_MAX_COUNT) {
@@ -2341,10 +2301,10 @@ public class ContentPreviewViewer {
             return null;
         }
 
-        final List<TLRPC.StickerSetCovered> stickerSetCoveredList = new ArrayList<>();
-        stickerSetCoveredList.add(new TLRPC.TL_stickerSetNoCovered());
+        final List<TLGen_StickerSetCovered> stickerSetCoveredList = new ArrayList<>();
+        stickerSetCoveredList.add(new TLGen_StickerSetCovered_stickerSetNoCovered());
 
-        final TLRPC.TL_messages_getMyStickers request = new TLRPC.TL_messages_getMyStickers();
+        final TLMethod_messages_getMyStickers request = new TLMethod_messages_getMyStickers();
         request.limit = 100;
         getMyStickersRemote(request, stickerSetCoveredList);
 
@@ -2402,7 +2362,7 @@ public class ContentPreviewViewer {
         private final BackupImageView imageView;
         private final SimpleTextView textView;
         private final Theme.ResourcesProvider resourcesProvider;
-        private TLRPC.StickerSetCovered cover;
+        private TLGen_StickerSetCovered cover;
 
         public StickerPackNameView(Context context, Theme.ResourcesProvider resourcesProvider) {
             super(context);
@@ -2416,13 +2376,13 @@ public class ContentPreviewViewer {
             addView(textView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 0, 0, 12, 0));
         }
 
-        public TLRPC.StickerSetCovered getCover() {
+        public TLGen_StickerSetCovered getCover() {
             return cover;
         }
 
-        public void bind(TLRPC.StickerSetCovered cover) {
+        public void bind(TLGen_StickerSetCovered cover) {
             this.cover = cover;
-            if (cover instanceof TLRPC.TL_stickerSetNoCovered) {
+            if (cover instanceof TLGen_StickerSetCovered_stickerSetNoCovered) {
                 textView.setText(LocaleController.getString(R.string.NewStickerPack));
                 imageView.setImageResource(R.drawable.msg_addbot);
                 return;

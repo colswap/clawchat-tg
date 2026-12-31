@@ -25,9 +25,10 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -59,9 +60,9 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
     private boolean previewEnabled = true;
     private String dismissedMessage;
     private final ArrayList<CharSequence> foundUrls = new ArrayList<>();
-    private final HashMap<String, TLRPC.WebPage> linkPreviewCache = new HashMap<>();
+    private final HashMap<String, TLGen_WebPage> linkPreviewCache = new HashMap<>();
 
-    private TLRPC.WebPage loadedWebPage;
+    private TLGen_WebPage loadedWebPage;
     private int linkRequestId;
     private int linkRequestSerial;
 
@@ -87,7 +88,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
+        NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
     }
 
     @Override
@@ -102,11 +103,11 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
         if (id != NotificationCenter.didReceivedWebpagesInUpdates) return;
         if (loadedWebPage == null || account != currentAccount) return;
         @SuppressWarnings("unchecked")
-        final LongSparseArray<TLRPC.WebPage> map = (LongSparseArray<TLRPC.WebPage>) args[0];
+        final LongSparseArray<TLGen_WebPage> map = (LongSparseArray<TLGen_WebPage>) args[0];
         for (int i = 0; i < map.size(); i++) {
-            final TLRPC.WebPage wp = map.valueAt(i);
+            final TLGen_WebPage wp = map.valueAt(i);
             if (wp == null || wp.id != loadedWebPage.id) continue;
-            if (wp instanceof TLRPC.TL_webPageEmpty) {
+            if (wp instanceof TLGen_WebPage_webPageEmpty) {
                 final int prev = currentMode;
                 loadedWebPage = null;
                 cancelLinkRequest();
@@ -114,7 +115,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
                     currentMode = MODE_NONE;
                     if (modeChangeListener != null) modeChangeListener.onModeChanged(prev, MODE_NONE);
                 }
-            } else if (wp instanceof TLRPC.TL_webPage) {
+            } else if (wp instanceof TLGen_WebPage_webPage) {
                 loadedWebPage = wp;
                 final String url = foundUrls.isEmpty() ? "" : TextUtils.join(" ", foundUrls).toString();
                 if (!linkPreviewCache.containsKey(url)) linkPreviewCache.put(url, wp);
@@ -132,7 +133,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
         return currentMode;
     }
 
-    public TLRPC.WebPage getLoadedWebPage() {
+    public TLGen_WebPage getLoadedWebPage() {
         return loadedWebPage;
     }
 
@@ -264,7 +265,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
             switchLayouts(true);
         }
 
-        final TLRPC.WebPage cached = linkPreviewCache.get(message);
+        final TLGen_WebPage cached = linkPreviewCache.get(message);
         if (cached != null) {
             loadedWebPage = cached;
             bindLinkLoaded(current(), cached, message);
@@ -354,7 +355,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
         if (currentAccount == newAccount) {
             this.currentAccount = newAccount;
             if (isAttachedToWindow()) {
-                NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
+                NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
             }
             return;
         }
@@ -363,7 +364,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
         }
         this.currentAccount = newAccount;
         if (isAttachedToWindow()) {
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.didReceivedWebpagesInUpdates);
         }
     }
 
@@ -378,22 +379,22 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
     private void requestLinkPreview(String message) {
         cancelLinkRequest();
         if (message == null || message.isEmpty()) return;
-        final TL_account.getWebPagePreview req = new TL_account.getWebPagePreview();
+        final TLMethod_messages_getWebPagePreview req = new TLMethod_messages_getWebPagePreview();
         req.message = message;
         final int serial = ++linkRequestSerial;
         linkRequestId = AccountInstance.getInstance(currentAccount).getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (serial != linkRequestSerial) return;
             linkRequestId = 0;
-            TLRPC.WebPage webpage = null;
-            if (response instanceof TL_account.webPagePreview) {
-                final TL_account.webPagePreview preview = (TL_account.webPagePreview) response;
+            TLGen_WebPage webpage = null;
+            if (response instanceof TLGen_messages_WebPagePreview) {
+                final TLGen_messages_WebPagePreview preview = (TLGen_messages_WebPagePreview) response;
                 MessagesController.getInstance(currentAccount).putUsers(preview.users, false);
                 MessagesController.getInstance(currentAccount).putChats(preview.chats, false);
                 if (preview.media instanceof TLRPC.TL_messageMediaWebPage) {
                     webpage = ((TLRPC.TL_messageMediaWebPage) preview.media).webpage;
                 }
             }
-            if (webpage instanceof TLRPC.TL_webPage) {
+            if (webpage instanceof TLGen_WebPage_webPage) {
                 if (linkPreviewCache.size() > 5) {
                     final Iterator<String> keys = linkPreviewCache.keySet().iterator();
                     while (keys.hasNext() && linkPreviewCache.size() > 5) {
@@ -404,9 +405,9 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
                 linkPreviewCache.put(message, webpage);
                 loadedWebPage = webpage;
                 bindLinkLoaded(current(), webpage, message);
-            } else if (webpage instanceof TLRPC.TL_webPagePending) {
+            } else if (webpage instanceof TLGen_WebPage_webPagePending) {
                 loadedWebPage = webpage;
-            } else if (webpage instanceof TLRPC.TL_webPageEmpty) {
+            } else if (webpage instanceof TLGen_WebPage_webPageEmpty) {
                 loadedWebPage = null;
                 final int prev = currentMode;
                 if (currentMode != MODE_NONE) {
@@ -463,7 +464,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
         layout.container.setClickable(false);
     }
 
-    private void bindLinkLoaded(Layout layout, TLRPC.WebPage webPage, String url) {
+    private void bindLinkLoaded(Layout layout, TLGen_WebPage webPage, String url) {
         layout.icon.setImageResource(R.drawable.msg_link2);
         layout.icon.setVisibility(VISIBLE);
         layout.imagesContainer.setVisibility(GONE);
@@ -626,7 +627,7 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
 
             icon = new ImageView(context);
             icon.setScaleType(ImageView.ScaleType.CENTER);
-            icon.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_chat_replyPanelIcons, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(icon, Theme.key_chat_replyPanelIcons, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             container.addView(icon, LayoutHelper.createLinear(40, 38, Gravity.TOP | Gravity.LEFT));
 
             imagesContainer = new FrameLayout(context);
@@ -651,24 +652,24 @@ public class ShareTopView extends FrameLayout implements NotificationCenter.Noti
             name = new SimpleTextView(context);
             name.setTextSize(14);
             name.setTypeface(AndroidUtilities.bold());
-            name.setTextColor(Theme.getColor(Theme.key_chat_replyPanelName, resourcesProvider));
+            ThemeBind.textColor(name, Theme.key_chat_replyPanelName, resourcesProvider);
             textLayout.addView(name, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 8, 2, 8, 0));
 
             obj = new SimpleTextView(context);
             obj.setTextSize(14);
-            obj.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
+            ThemeBind.textColor(obj, Theme.key_glass_defaultText, resourcesProvider);
             textLayout.addView(obj, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 8, 20, 8, 0));
 
             objHint = new SimpleTextView(context);
             objHint.setTextSize(14);
-            objHint.setTextColor(Theme.getColor(Theme.key_glass_defaultText, resourcesProvider));
+            ThemeBind.textColor(objHint, Theme.key_glass_defaultText, resourcesProvider);
             objHint.setAlpha(0f);
             textLayout.addView(objHint, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 18, Gravity.TOP | Gravity.LEFT, 8, 20, 8, 0));
 
             closeButton = new ImageView(context);
             closeButton.setScaleType(ImageView.ScaleType.CENTER);
             closeButton.setImageResource(R.drawable.input_clear);
-            closeButton.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_glass_defaultIcon, resourcesProvider), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(closeButton, Theme.key_glass_defaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
             closeButton.setBackground(Theme.createSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 1, dp(18)));
             closeButton.setVisibility(GONE);
             closeButton.setOnClickListener(v -> dismissWebPagePreview());

@@ -20,8 +20,9 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Components.LayoutHelper;
@@ -51,6 +52,7 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
     private final Theme.ResourcesProvider resourcesProvider;
     private final Context context;
     private RecyclerListView listView;
+    private final boolean sections;
     private List<Item> items;
     private HashMap<Long, Integer> chatsParticipantsCount = new HashMap<>();
     private View.OnClickListener topSectionClickListener;
@@ -61,9 +63,13 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
     public boolean needChecks2;
 
     public SelectorAdapter(Context context, boolean needChecks, Theme.ResourcesProvider resourcesProvider) {
+        this(context, needChecks, true, resourcesProvider);
+    }
+    public SelectorAdapter(Context context, boolean needChecks, boolean sections, Theme.ResourcesProvider resourcesProvider) {
         this.context = context;
         this.needChecks = needChecks;
         this.resourcesProvider = resourcesProvider;
+        this.sections = sections;
         BoostRepository.loadParticipantsCount(result -> {
             chatsParticipantsCount.clear();
             chatsParticipantsCount.putAll(result);
@@ -129,6 +135,7 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
         View view;
         if (viewType == VIEW_TYPE_PAD) {
             view = new View(context);
+            view.setTag(RecyclerListView.TAG_NOT_SECTION);
         } else if (viewType == VIEW_TYPE_USER) {
             view = new SelectorUserCell(context, needChecks, needChecks2, resourcesProvider, isGreenSelector);
         } else if (viewType == VIEW_TYPE_NO_USERS) {
@@ -139,10 +146,22 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
             view = searchEmptyView;
         } else if (viewType == VIEW_TYPE_LETTER) {
             view = new SelectorLetterCell(context, resourcesProvider);
+            view.setTag(RecyclerListView.TAG_NOT_SECTION);
+            if (sections) {
+                view.setBackground(null);
+            }
         } else if (viewType == VIEW_TYPE_COUNTRY) {
             view = new SelectorCountryCell(context, resourcesProvider);
+            view.setTag(RecyclerListView.TAG_NOT_SECTION);
+            if (sections) {
+                view.setBackground(null);
+            }
         } else if (viewType == VIEW_TYPE_TOP_SECTION) {
             view = new GraySectionCell(context, resourcesProvider);
+            view.setTag(RecyclerListView.TAG_NOT_SECTION);
+            if (sections) {
+                view.setBackground(null);
+            }
         } else if (viewType == VIEW_TYPE_BUTTON) {
             TextCell cell = new TextCell(context, resourcesProvider);
             cell.leftPadding = 23 - 7;
@@ -156,8 +175,8 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
         return new RecyclerListView.Holder(view);
     }
 
-    public int getParticipantsCount(TLRPC.Chat chat) {
-        TLRPC.ChatFull chatFull = MessagesController.getInstance(UserConfig.selectedAccount).getChatFull(chat.id);
+    public int getParticipantsCount(TLGen_Chat chat) {
+        TLGen_ChatFull chatFull = MessagesController.getInstance(UserConfig.selectedAccount).getChatFull(chat.id);
         if (chatFull != null && chatFull.participants_count > 0) {
             return chatFull.participants_count;
         } else if (!chatsParticipantsCount.isEmpty()) {
@@ -184,21 +203,21 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
                 userCell.setUser(item.user);
                 if (item.subtext != null) {
                     userCell.setSubtitle(item.subtext);
-                    userCell.subtitleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextGray3, resourcesProvider));
+                    ThemeBind.textColor(userCell.subtitleTextView, Theme.key_dialogTextGray3, resourcesProvider);
                 }
             } else if (item.chat != null) {
                 userCell.setChat(item.chat, getParticipantsCount(item.chat));
             } else if (item.peer != null) {
-                TLRPC.InputPeer peer = item.peer;
-                if (peer instanceof TLRPC.TL_inputPeerSelf) {
+                TLGen_InputPeer peer = item.peer;
+                if (peer instanceof TLGen_InputPeer_inputPeerSelf) {
                     userCell.setUser(UserConfig.getInstance(UserConfig.selectedAccount).getCurrentUser());
-                } else if (peer instanceof TLRPC.TL_inputPeerUser) {
+                } else if (peer instanceof TLGen_InputPeer_inputPeerUser) {
                     userCell.setUser(MessagesController.getInstance(UserConfig.selectedAccount).getUser(peer.user_id));
-                } else if (peer instanceof TLRPC.TL_inputPeerChat) {
-                    TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(peer.chat_id);
+                } else if (peer instanceof TLGen_InputPeer_inputPeerChat) {
+                    TLGen_Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(peer.chat_id);
                     userCell.setChat(chat, getParticipantsCount(chat));
-                } else if (peer instanceof TLRPC.TL_inputPeerChannel) {
-                    TLRPC.Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(peer.channel_id);
+                } else if (peer instanceof TLGen_InputPeer_inputPeerChannel) {
+                    TLGen_Chat chat = MessagesController.getInstance(UserConfig.selectedAccount).getChat(peer.channel_id);
                     userCell.setChat(chat, getParticipantsCount(chat));
                 }
             }
@@ -332,10 +351,10 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
     }
 
     public static class Item extends AdapterWithDiffUtils.Item {
-        public TLRPC.User user;
-        public TLRPC.InputPeer peer;
-        public TLRPC.Chat chat;
-        public TLRPC.TL_help_country country;
+        public TLGen_User user;
+        public TLGen_InputPeer peer;
+        public TLGen_Chat chat;
+        public TLGen_help_Country country;
         public CharSequence text, subtext;
         public int type;
         public int id;
@@ -381,7 +400,7 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
             return item;
         }
 
-        public static Item asUser(TLRPC.User user, boolean checked) {
+        public static Item asUser(TLGen_User user, boolean checked) {
             Item item = new Item(VIEW_TYPE_USER, true);
             item.user = user;
             item.peer = null;
@@ -419,14 +438,14 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
             return this;
         }
 
-        public static Item asCountry(TLRPC.TL_help_country tlHelpCountry, boolean checked) {
+        public static Item asCountry(TLGen_help_Country tlHelpCountry, boolean checked) {
             Item item = new Item(VIEW_TYPE_COUNTRY, true);
             item.country = tlHelpCountry;
             item.checked = checked;
             return item;
         }
 
-        public static Item asPeer(TLRPC.InputPeer peer, boolean checked) {
+        public static Item asPeer(TLGen_InputPeer peer, boolean checked) {
             Item item = new Item(VIEW_TYPE_USER, true);
             item.peer = peer;
             item.user = null;
@@ -435,7 +454,7 @@ public class SelectorAdapter extends AdapterWithDiffUtils {
             return item;
         }
 
-        public static Item asChat(TLRPC.Chat chat, boolean checked) {
+        public static Item asChat(TLGen_Chat chat, boolean checked) {
             Item item = new Item(VIEW_TYPE_USER, true);
             item.chat = chat;
             item.user = null;

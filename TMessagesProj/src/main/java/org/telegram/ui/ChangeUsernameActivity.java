@@ -47,6 +47,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.ItemTouchHelper;
@@ -66,16 +67,15 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
-import org.telegram.tgnet.tl.TL_bots;
+import org.telegram.tgnet.TLMethod;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -91,13 +91,15 @@ import org.telegram.ui.Components.LinkSpanDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.URLSpanNoUnderline;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 
 public class ChangeUsernameActivity extends BaseFragment {
 
-    private View doneButton;
+    private SimpleActionBarDoneButton doneButton;
 
     private RecyclerListView listView;
     private LinearLayoutManager layoutManager;
@@ -114,8 +116,8 @@ public class ChangeUsernameActivity extends BaseFragment {
     private CharSequence infoText;
 
     private String username = "";
-    private ArrayList<TLRPC.TL_username> notEditableUsernames = new ArrayList<>();
-    private ArrayList<TLRPC.TL_username> usernames = new ArrayList<>();
+    private ArrayList<TLGen_Username> notEditableUsernames = new ArrayList<>();
+    private ArrayList<TLGen_Username> usernames = new ArrayList<>();
     private ArrayList<String> loadingUsernames = new ArrayList<>();
 
     private long botId;
@@ -182,16 +184,22 @@ public class ChangeUsernameActivity extends BaseFragment {
         return botId != 0 ? botId : UserConfig.getInstance(currentAccount).getClientUserId();
     }
 
-    private TLRPC.User getUser() {
+    private TLGen_User getUser() {
         return botId != 0 ? MessagesController.getInstance(currentAccount).getUser(botId) : UserConfig.getInstance(currentAccount).getCurrentUser();
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(LocaleController.getString(R.string.Username));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setTitle(LocaleController.getString(R.string.Username));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -203,10 +211,9 @@ public class ChangeUsernameActivity extends BaseFragment {
             }
         });
 
-        ActionBarMenu menu = actionBar.createMenu();
-        doneButton = menu.addItemWithWidth(done_button, R.drawable.ic_ab_done, dp(56), LocaleController.getString(R.string.Done));
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
 
-        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
+        TLGen_User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
         if (user == null) {
             user = getUser();
         }
@@ -215,7 +222,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             username = null;
             if (user.usernames != null) {
                 for (int i = 0; i < user.usernames.size(); ++i) {
-                    TLRPC.TL_username u = user.usernames.get(i);
+                    TLGen_Username u = user.usernames.get(i);
                     if (u != null && u.editable) {
                         username = u.username;
                         break;
@@ -251,12 +258,11 @@ public class ChangeUsernameActivity extends BaseFragment {
         fragmentView = new FrameLayout(context);
         listView = new RecyclerListView(context);
         listView.setSections();
-        actionBar.setAdaptiveBackground(listView);
 
-        fragmentView.setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
         listView.setLayoutManager(layoutManager = new LinearLayoutManager(context));
         listView.setAdapter(adapter = new Adapter());
-        listView.setSelectorDrawableColor(getThemedColor(Theme.key_listSelector));
+        ThemeBind.listSelectorColor(listView, Theme.key_listSelector, getResourceProvider());
+        listView.setSectionsDrawBackground(true);
         itemTouchHelper = new ItemTouchHelper(new TouchHelperCallback());
         itemTouchHelper.attachToRecyclerView(listView);
         ((FrameLayout) fragmentView).addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
@@ -266,7 +272,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             @Override
             public void onItemClick(View view, int position) {
                 if (view instanceof UsernameCell) {
-                    TLRPC.TL_username username = ((UsernameCell) view).currentUsername;
+                    TLGen_Username username = ((UsernameCell) view).currentUsername;
                     if (username == null || ((UsernameCell) view).loading) {
                         return;
                     }
@@ -282,14 +288,14 @@ public class ChangeUsernameActivity extends BaseFragment {
                             boolean wasActive = username.active;
                             String reqUsername = username.username;
                             boolean reqActive = !username.active;
-                            TLObject req;
+                            TLMethod<?> req;
                             if (botId == 0) {
-                                TL_account.toggleUsername toggle = new TL_account.toggleUsername();
+                                TLMethod_account_toggleUsername toggle = new TLMethod_account_toggleUsername();
                                 toggle.username = reqUsername;
                                 toggle.active = reqActive;
                                 req = toggle;
                             } else {
-                                TL_bots.toggleUsername toggle = new TL_bots.toggleUsername();
+                                TLMethod_bots_toggleUsername toggle = new TLMethod_bots_toggleUsername();
                                 toggle.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
                                 toggle.username = reqUsername;
                                 toggle.active = reqActive;
@@ -299,7 +305,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                             getConnectionsManager().sendRequest(req, (res, err) -> {
                                 AndroidUtilities.runOnUIThread(() -> {
                                     loadingUsernames.remove(reqUsername);
-                                    if (res instanceof TLRPC.TL_boolTrue) {
+                                    if (TLGen_Bool.boolTrue.is(res)) {
                                         toggleUsername(position, reqActive);
                                     } else if (err != null && "USERNAMES_ACTIVE_TOO_MUCH".equals(err.text)) {
                                         username.active = reqActive;
@@ -312,20 +318,20 @@ public class ChangeUsernameActivity extends BaseFragment {
                                     } else {
                                         toggleUsername(username, wasActive, true);
                                     }
-                                    TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
+                                    TLGen_User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
                                     getMessagesController().updateUsernameActiveness(user, username.username, username.active);
 
                                     if (botId != 0 && usernames != null) {
                                         boolean allInactive = true;
-                                        for (TLRPC.TL_username thisUsername : usernames) {
+                                        for (TLGen_Username thisUsername : usernames) {
                                             if (thisUsername.active) {
                                                 allInactive = false;
                                                 break;
                                             }
                                         }
                                         if (allInactive) {
-                                            TLRPC.TL_username editableUsername = null;
-                                            for (TLRPC.TL_username thisUsername : usernames) {
+                                            TLGen_Username editableUsername = null;
+                                            for (TLGen_Username thisUsername : usernames) {
                                                 if (thisUsername.editable) {
                                                     editableUsername = thisUsername;
                                                     break;
@@ -366,11 +372,11 @@ public class ChangeUsernameActivity extends BaseFragment {
     }
 
 
-    public void toggleUsername(TLRPC.TL_username username, boolean newActive) {
+    public void toggleUsername(TLGen_Username username, boolean newActive) {
         toggleUsername(username, newActive, false);
     }
 
-    public void toggleUsername(TLRPC.TL_username username, boolean newActive, boolean shake) {
+    public void toggleUsername(TLGen_Username username, boolean newActive, boolean shake) {
         for (int i = 0; i < usernames.size(); ++i) {
             if (usernames.get(i) == username) {
                 toggleUsername(4 + i, newActive, shake);
@@ -387,7 +393,7 @@ public class ChangeUsernameActivity extends BaseFragment {
         if (position - 4 < 0 || position - 4 >= usernames.size()) {
             return;
         }
-        TLRPC.TL_username username = usernames.get(position - 4);
+        TLGen_Username username = usernames.get(position - 4);
         if (username == null) {
             return;
         }
@@ -501,7 +507,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                     ((HeaderCell) holder.itemView).setText(position == 0 ? LocaleController.getString(botId != 0 ? R.string.BotSetPublicLinkHeader : R.string.SetUsernameHeader) : LocaleController.getString(R.string.UsernamesProfileHeader));
                     break;
                 case VIEW_TYPE_USERNAME:
-                    TLRPC.TL_username username = usernames.get(position - 4);
+                    TLGen_Username username = usernames.get(position - 4);
                     UsernameCell cell = (UsernameCell) holder.itemView;
                     if (username.editable) {
                         editableUsernameCell = cell;
@@ -569,21 +575,16 @@ public class ChangeUsernameActivity extends BaseFragment {
                 needReorder = true;
             }
 
-            swapListElements(usernames, index1, index2);
+            // the target may be several rows away (fast drag / autoscroll), so move, not swap
+            usernames.add(index2, usernames.remove(index1));
 
             notifyItemMoved(fromIndex, toIndex);
 
             int end = 4 + usernames.size() - 1;
             if (fromIndex == end || toIndex == end) {
-                notifyItemChanged(fromIndex, 3);
                 notifyItemChanged(toIndex, 3);
+                notifyItemChanged(toIndex == end ? end - 1 : end, 3);
             }
-        }
-
-        private void swapListElements(List<TLRPC.TL_username> list, int index1, int index2) {
-            TLRPC.TL_username username1 = list.get(index1);
-            list.set(index1, list.get(index2));
-            list.set(index2, username1);
         }
 
         public void moveElement(int fromIndex, int toIndex) {
@@ -593,7 +594,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 return;
             }
 
-            TLRPC.TL_username username = usernames.remove(index1);
+            TLGen_Username username = usernames.remove(index1);
             usernames.add(index2, username);
 
             notifyItemMoved(fromIndex, toIndex);
@@ -618,29 +619,29 @@ public class ChangeUsernameActivity extends BaseFragment {
                 usernames.add(this.usernames.get(i).username);
         }
 
-        TLObject req;
+        TLMethod<?> req;
         if (botId == 0) {
-            TL_account.reorderUsernames reorder = new TL_account.reorderUsernames();
+            TLMethod_account_reorderUsernames reorder = new TLMethod_account_reorderUsernames();
             reorder.order = usernames;
             req = reorder;
         } else {
-            TL_bots.reorderUsernames reorder = new TL_bots.reorderUsernames();
+            TLMethod_bots_reorderUsernames reorder = new TLMethod_bots_reorderUsernames();
             reorder.bot = MessagesController.getInstance(currentAccount).getInputUser(botId);
             reorder.order = usernames;
             req = reorder;
         }
         getConnectionsManager().sendRequest(req, (res, err) -> {
-            if (res instanceof TLRPC.TL_boolTrue) {}
+            if (TLGen_Bool.boolTrue.is(res)) {}
         });
         updateUser();
     }
 
     private void updateUser() {
-        ArrayList<TLRPC.TL_username> newUsernames = new ArrayList<>();
+        ArrayList<TLGen_Username> newUsernames = new ArrayList<>();
         newUsernames.addAll(notEditableUsernames);
         newUsernames.addAll(usernames);
 
-        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
+        TLGen_User user = MessagesController.getInstance(currentAccount).getUser(getUserId());
         user.usernames = newUsernames;
         MessagesController.getInstance(currentAccount).putUser(user, false, true);
     }
@@ -663,10 +664,10 @@ public class ChangeUsernameActivity extends BaseFragment {
 
             text1View = new LinkSpanDrawable.LinksTextView(context);
             text1View.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            text1View.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+            ThemeBind.textColor(text1View, Theme.key_windowBackgroundWhiteGrayText8);
             text1View.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-            text1View.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText));
-            text1View.setHighlightColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkSelection));
+            ThemeBind.linkTextColor(text1View, Theme.key_windowBackgroundWhiteLinkText);
+            ThemeBind.highlightColor(text1View, Theme.key_windowBackgroundWhiteLinkSelection);
             text1View.setPadding(dp(3), 0, dp(3), 0);
 
             text2View = statusTextView = new LinkSpanDrawable.LinksTextView(context) {
@@ -677,7 +678,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                         int index = tagsString.toString().indexOf('\n');
                         if (index >= 0) {
                             tagsString.replace(index, index + 1, " ");
-                            tagsString.setSpan(new ForegroundColorSpan(getThemedColor(Theme.key_text_RedRegular)), 0, index, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                            tagsString.setSpan(new ForegroundColorSpanThemable(Theme.key_text_RedRegular, getResourceProvider()), 0, index, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         }
                         TypefaceSpan[] spans = tagsString.getSpans(0, tagsString.length(), TypefaceSpan.class);
                         for (int i = 0; i < spans.length; ++i) {
@@ -706,10 +707,10 @@ public class ChangeUsernameActivity extends BaseFragment {
                 }
             };
             text2View.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-            text2View.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+            ThemeBind.textColor(text2View, Theme.key_windowBackgroundWhiteGrayText8);
             text2View.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-            text2View.setLinkTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkText));
-            text2View.setHighlightColor(Theme.getColor(Theme.key_windowBackgroundWhiteLinkSelection));
+            ThemeBind.linkTextColor(text2View, Theme.key_windowBackgroundWhiteLinkText);
+            ThemeBind.highlightColor(text2View, Theme.key_windowBackgroundWhiteLinkSelection);
             text2View.setPadding(dp(3), 0, dp(3), 0);
 
             addView(text1View, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
@@ -766,7 +767,7 @@ public class ChangeUsernameActivity extends BaseFragment {
         }
     }
 
-    private class InputCell extends FrameLayout {
+    private class InputCell extends FrameLayout implements Theme.Colorable {
         public EditTextBoldCursor field;
         public TextView tme;
 
@@ -777,8 +778,8 @@ public class ChangeUsernameActivity extends BaseFragment {
             content.setOrientation(LinearLayout.HORIZONTAL);
             field = new EditTextBoldCursor(getContext());
             field.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-            field.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText));
-            field.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.hintTextColor(field, Theme.key_windowBackgroundWhiteHintText);
+            ThemeBind.textColor(field, Theme.key_windowBackgroundWhiteBlackText);
             field.setBackgroundDrawable(null);
 //            field.setLineColors(getThemedColor(Theme.key_windowBackgroundWhiteInputField), getThemedColor(Theme.key_windowBackgroundWhiteInputFieldActivated), getThemedColor(Theme.key_text_RedRegular));
             field.setMaxLines(1);
@@ -789,7 +790,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             field.setInputType(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
             field.setImeOptions(EditorInfo.IME_ACTION_DONE);
             field.setHint(LocaleController.getString(R.string.UsernameLinkPlaceholder));
-            field.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.cursorColor(field, Theme.key_windowBackgroundWhiteBlackText);
             field.setCursorSize(dp(19));
             field.setCursorWidth(1.5f);
             field.setOnEditorActionListener((textView, i, keyEvent) -> {
@@ -854,7 +855,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             tme.setSingleLine(true);
             tme.setText(getMessagesController().linkPrefix + "/");
             tme.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-            tme.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(tme, Theme.key_windowBackgroundWhiteBlackText);
             tme.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
             tme.setTranslationY(-dp(3));
             content.addView(tme, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, Gravity.CENTER_VERTICAL, 21, 15, 0, 15));
@@ -874,13 +875,24 @@ public class ChangeUsernameActivity extends BaseFragment {
                 MeasureSpec.makeMeasureSpec(dp(50), MeasureSpec.EXACTLY)
             );
         }
-    }
+    
+        @Override
+        public void updateColors() {
+            try {
+                field.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+                invalidate();
+        
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+}
 
     private static Paint linkBackgroundActive = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static Paint linkBackgroundInactive = new Paint(Paint.ANTI_ALIAS_FLAG);
     private static Paint dragPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    public static class UsernameCell extends FrameLayout {
+    public static class UsernameCell extends FrameLayout implements Theme.Colorable {
 
         public boolean isProfile = false;
         private Theme.ResourcesProvider resourcesProvider;
@@ -897,11 +909,11 @@ public class ChangeUsernameActivity extends BaseFragment {
 
             this.resourcesProvider = resourcesProvider;
 
-            setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite, resourcesProvider));
+            ThemeBind.backgroundColor(this, Theme.key_windowBackgroundWhite, resourcesProvider);
 
             usernameView = new SimpleTextView(getContext());
             usernameView.setTextSize(16);
-            usernameView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+            ThemeBind.textColor(usernameView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
             usernameView.setEllipsizeByGradient(true);
             addView(usernameView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 70, 9, 0, 50));
 
@@ -915,7 +927,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             addView(loadingView, LayoutHelper.createFrame(14, 14, Gravity.TOP, 70, 23 + 12, 0, 0));
 
             activeView = new AnimatedTextView(getContext(), false, true, true);
-            activeView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
+            activeView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider)); // state color, re-applied in updateColors()
             activeView.setAnimationProperties(0.4f, 0, 120, CubicBezierInterpolator.EASE_OUT);
             activeView.setTextSize(dp(13));
             addView(activeView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 70, 23, 0, 0));
@@ -959,10 +971,13 @@ public class ChangeUsernameActivity extends BaseFragment {
             }
         }
 
-        public TLRPC.TL_username currentUsername;
+        public TLGen_Username currentUsername;
         private boolean useDivider;
         private long botId;
         private AnimatedFloat useDividerAlpha = new AnimatedFloat(this, 300, CubicBezierInterpolator.DEFAULT);
+
+        /** The drag handle is drawn. */
+        public boolean reorderable = true;
 
         private float activeViewTextColorT;
         private ValueAnimator activeViewTextColorAnimator;
@@ -971,11 +986,11 @@ public class ChangeUsernameActivity extends BaseFragment {
         public boolean editable;
         private AnimatedFloat activeFloat = new AnimatedFloat(this, 400, CubicBezierInterpolator.EASE_OUT_QUINT);
 
-        public void set(TLRPC.TL_username username, boolean useDivider, boolean animated) {
+        public void set(TLGen_Username username, boolean useDivider, boolean animated) {
             set(username, useDivider, animated, 0);
         }
 
-        public void set(TLRPC.TL_username username, boolean useDivider, boolean animated, long botId) {
+        public void set(TLGen_Username username, boolean useDivider, boolean animated, long botId) {
             currentUsername = username;
             this.useDivider = useDivider;
             this.botId = botId;
@@ -1006,7 +1021,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             if (TextUtils.isEmpty(usernameString)) {
                 SpannableStringBuilder ssb = new SpannableStringBuilder("@");
                 SpannableString sb = new SpannableString(LocaleController.getString(R.string.UsernameLinkPlaceholder));
-                sb.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteHintText, resourcesProvider)), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteHintText, resourcesProvider), 0, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 ssb.append(sb);
                 usernameView.setText(ssb);
             } else {
@@ -1057,6 +1072,34 @@ public class ChangeUsernameActivity extends BaseFragment {
         }
 
         @Override
+        public void updateColors() {
+            try {
+                linkBackgroundActive.setColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                linkBackgroundInactive.setColor(Theme.getColor(Theme.key_chats_unreadCounterMuted, resourcesProvider));
+                if ((activeViewTextColorAnimator == null || !activeViewTextColorAnimator.isRunning()) && loadingDrawable != null && activeView != null) {
+                    final int color = ColorUtils.blendARGB(
+                        Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider),
+                        Theme.getColor(Theme.key_windowBackgroundWhiteBlueText, resourcesProvider),
+                        activeViewTextColorT
+                    );
+                    loadingDrawable.setColor(color);
+                    activeView.setTextColor(color);
+                }
+                invalidate();
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        @Override
+        public void addColorKeys(java.util.HashSet<Integer> colors) {
+            colors.add(Theme.key_featuredStickers_addButton);
+            colors.add(Theme.key_chats_unreadCounterMuted);
+            colors.add(Theme.key_windowBackgroundWhiteGrayText2);
+            colors.add(Theme.key_windowBackgroundWhiteBlueText);
+        }
+
+        @Override
         protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
             super.onMeasure(
                 MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.EXACTLY),
@@ -1103,6 +1146,9 @@ public class ChangeUsernameActivity extends BaseFragment {
                 Theme.dividerPaint.setAlpha(wasAlpha);
             }
 
+            if (!reorderable) {
+                return;
+            }
             dragPaint.setColor(Theme.getColor(Theme.key_stickers_menu));
             dragPaint.setAlpha((int) (dragPaint.getAlpha() * activeValue));
             AndroidUtilities.rectTmp.set(getWidth() - dp(37), dp(25), getWidth() - dp(21), dp(25 + 2));
@@ -1138,6 +1184,9 @@ public class ChangeUsernameActivity extends BaseFragment {
             adapter.swapElements(source.getAdapterPosition(), target.getAdapterPosition());
             return true;
         }
+
+        @Override
+        public void onMoved(@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder, int fromPos, @NonNull RecyclerView.ViewHolder target, int toPos, int x, int y) {}
 
         @Override
         public void onChildDraw(@NonNull Canvas c, @NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder, float dX, float dY, int actionState, boolean isCurrentlyActive) {
@@ -1207,7 +1256,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 if (statusTextView != null) {
                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalid));
                     statusTextView.setTag(Theme.key_text_RedRegular);
-                    statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                     if (helpCell != null) {
                         helpCell.update();
                     }
@@ -1223,7 +1272,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                         if (statusTextView != null) {
                             statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidStartNumber));
                             statusTextView.setTag(Theme.key_text_RedRegular);
-                            statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                            ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                             if (helpCell != null) {
                                 helpCell.update();
                             }
@@ -1238,7 +1287,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                         if (statusTextView != null) {
                             statusTextView.setText(LocaleController.getString(R.string.UsernameInvalid));
                             statusTextView.setTag(Theme.key_text_RedRegular);
-                            statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                            ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                             if (helpCell != null) {
                                 helpCell.update();
                             }
@@ -1255,7 +1304,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 if (statusTextView != null) {
                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
                     statusTextView.setTag(Theme.key_text_RedRegular);
-                    statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                     if (helpCell != null) {
                         helpCell.update();
                     }
@@ -1270,7 +1319,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 if (statusTextView != null) {
                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidLong));
                     statusTextView.setTag(Theme.key_text_RedRegular);
-                    statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                     if (helpCell != null) {
                         helpCell.update();
                     }
@@ -1288,7 +1337,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                 if (statusTextView != null) {
                     statusTextView.setText(LocaleController.formatString("UsernameAvailable", R.string.UsernameAvailable, name));
                     statusTextView.setTag(Theme.key_windowBackgroundWhiteGreenText);
-                    statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGreenText));
+                    ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGreenText);
                     if (helpCell != null) {
                         helpCell.update();
                     }
@@ -1299,7 +1348,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             if (statusTextView != null) {
                 statusTextView.setText(LocaleController.getString(R.string.UsernameChecking));
                 statusTextView.setTag(Theme.key_windowBackgroundWhiteGrayText8);
-                statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+                ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText8);
                 if (helpCell != null) {
                     helpCell.update();
                 }
@@ -1307,16 +1356,16 @@ public class ChangeUsernameActivity extends BaseFragment {
             lastCheckName = name;
             final String nameFinal = name;
             checkRunnable = () -> {
-                TL_account.checkUsername req = new TL_account.checkUsername();
+                TLMethod_account_checkUsername req = new TLMethod_account_checkUsername();
                 req.username = nameFinal;
                 checkReqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                     checkReqId = 0;
                     if (lastCheckName != null && lastCheckName.equals(nameFinal)) {
-                        if (error == null && response instanceof TLRPC.TL_boolTrue) {
+                        if (error == null && TLGen_Bool.boolTrue.is(response)) {
                             if (statusTextView != null) {
                                 statusTextView.setText(LocaleController.formatString("UsernameAvailable", R.string.UsernameAvailable, nameFinal));
                                 statusTextView.setTag(Theme.key_windowBackgroundWhiteGreenText);
-                                statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGreenText));
+                                ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGreenText);
                                 if (helpCell != null) {
                                     helpCell.update();
                                 }
@@ -1327,7 +1376,7 @@ public class ChangeUsernameActivity extends BaseFragment {
                                 if (error != null && "USERNAME_INVALID".equals(error.text) && req.username.length() == 4) {
                                     statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShort));
                                     statusTextView.setTag(Theme.key_text_RedRegular);
-                                    statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                                 } else if (error != null && "USERNAME_PURCHASE_AVAILABLE".equals(error.text)) {
                                     if (req.username.length() == 4) {
                                         statusTextView.setText(LocaleController.getString(R.string.UsernameInvalidShortPurchase));
@@ -1335,11 +1384,11 @@ public class ChangeUsernameActivity extends BaseFragment {
                                         statusTextView.setText(LocaleController.getString(R.string.UsernameInUsePurchase));
                                     }
                                     statusTextView.setTag(Theme.key_windowBackgroundWhiteGrayText8);
-                                    statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText8));
+                                    ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText8);
                                 } else {
                                     statusTextView.setText(LocaleController.getString(R.string.UsernameInUse));
                                     statusTextView.setTag(Theme.key_text_RedRegular);
-                                    statusTextView.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                                    ThemeBind.textColor(statusTextView, Theme.key_text_RedRegular);
                                 }
                                 if (helpCell != null) {
                                     helpCell.update();
@@ -1367,7 +1416,7 @@ public class ChangeUsernameActivity extends BaseFragment {
             shakeIfOff();
             return;
         }
-        TLRPC.User user = getUser();
+        TLGen_User user = getUser();
         if (getParentActivity() == null || user == null) {
             return;
         }
@@ -1382,20 +1431,20 @@ public class ChangeUsernameActivity extends BaseFragment {
 
         final AlertDialog progressDialog = new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER);
 
-        final TL_account.updateUsername req = new TL_account.updateUsername();
+        final TLMethod_account_updateUsername req = new TLMethod_account_updateUsername();
         req.username = username;
 
         NotificationCenter.getInstance(currentAccount).postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_NAME);
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (error == null) {
-                final TLRPC.User user1 = (TLRPC.User) response;
+                final TLGen_User user1 = (TLGen_User) response;
                 AndroidUtilities.runOnUIThread(() -> {
                     try {
                         progressDialog.dismiss();
                     } catch (Exception e) {
                         FileLog.e(e);
                     }
-                    ArrayList<TLRPC.User> users = new ArrayList<>();
+                    ArrayList<TLGen_User> users = new ArrayList<>();
                     users.add(user1);
                     MessagesController.getInstance(currentAccount).putUsers(users, false);
                     MessagesStorage.getInstance(currentAccount).putUsersAndChats(users, null, false, true);
@@ -1464,16 +1513,33 @@ public class ChangeUsernameActivity extends BaseFragment {
     }
 
     @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
+    }
+
+    @Override
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
 //        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
         return themeDescriptions;
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_windowBackgroundWhite);
     }
 }

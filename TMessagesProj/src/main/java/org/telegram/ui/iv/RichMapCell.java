@@ -21,8 +21,8 @@ import org.telegram.messenger.ImageReceiver;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.WebFile;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_iv;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextSelectionHelper;
 import org.telegram.ui.Components.LayoutHelper;
@@ -32,6 +32,7 @@ import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 
 public class RichMapCell extends RichBlockCell
     implements Theme.Colorable, TextSelectionHelper.ArticleSelectableView, RichCaptionHost {
@@ -81,7 +82,7 @@ public class RichMapCell extends RichBlockCell
 
         placeholderIcon = getContext().getResources().getDrawable(R.drawable.msg_map).mutate();
 
-        setBlockPadding(0, dp(6), 0, dp(4));
+        setBlockPadding(dp(16), dp(6), dp(16), dp(4));
 
         clickView = new View(context);
         clickView.setOnClickListener(v -> {
@@ -110,7 +111,7 @@ public class RichMapCell extends RichBlockCell
 
     @Override
     protected int nestedContentMargin() {
-        return dp(16); // edge-to-edge map at top level; inside a quote/list it needs the page margin
+        return 0;
     }
 
     public void bind(BlockRow row, Delegate delegate) {
@@ -156,7 +157,7 @@ public class RichMapCell extends RichBlockCell
     }
 
     public static boolean hasGeo(TL_iv.pageBlockMap map) {
-        return map != null && map.geo instanceof TLRPC.TL_geoPoint;
+        return map != null && map.geo instanceof TLGen_GeoPoint_geoPoint;
     }
 
     private void loadMapImage() {
@@ -210,6 +211,13 @@ public class RichMapCell extends RichBlockCell
         hintPaint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.5f));
         placeholderIcon.setColorFilter(new PorterDuffColorFilter(Theme.multAlpha(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider), 0.5f), PorterDuff.Mode.SRC_IN));
         if (caption != null) caption.applyColors();
+    }
+    @Override
+    public void addColorKeys(HashSet<Integer> colors) {
+        colors.add(Theme.key_chat_inLocationBackground);
+        colors.add(Theme.key_chat_inFileBackground);
+        colors.add(Theme.key_chat_inTextSelectionHighlight);
+        colors.add(Theme.key_windowBackgroundWhiteBlackText);
     }
 
     @Override

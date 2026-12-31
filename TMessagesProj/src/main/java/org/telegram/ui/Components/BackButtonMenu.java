@@ -24,10 +24,12 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.DialogsActivity;
@@ -43,8 +45,8 @@ public class BackButtonMenu {
     public static class PulledDialog<T> {
         Class<T> activity;
         int stackIndex;
-        TLRPC.Chat chat;
-        TLRPC.User user;
+        TLGen_Chat chat;
+        TLGen_User user;
         TLRPC.TL_forumTopic topic;
         long dialogId;
         int folderId;
@@ -76,7 +78,7 @@ public class BackButtonMenu {
         android.graphics.Rect backgroundPaddings = new Rect();
         Drawable shadowDrawable = thisFragment.getParentActivity().getResources().getDrawable(R.drawable.popup_fixed_alert4).mutate();
         shadowDrawable.getPadding(backgroundPaddings);
-        layout.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider));
+        ThemeBind.backgroundColor(layout, Theme.key_actionBarDefaultSubmenuBackground, resourcesProvider);
 
         AtomicReference<ActionBarPopupWindow> scrimPopupWindowRef = new AtomicReference<>();
 
@@ -85,8 +87,8 @@ public class BackButtonMenu {
             final boolean first = i == 0;
             final boolean last = i == (N - 1);
             final PulledDialog pDialog = dialogs.get(i);
-            final TLRPC.Chat chat = pDialog.chat;
-            final TLRPC.User user = pDialog.user;
+            final TLGen_Chat chat = pDialog.chat;
+            final TLGen_User user = pDialog.user;
             final TLRPC.TL_forumTopic topic = pDialog.topic;
             FrameLayout cell = new FrameLayout(context);
             cell.setMinimumWidth(AndroidUtilities.dp(200));
@@ -102,7 +104,7 @@ public class BackButtonMenu {
             TextView titleView = new TextView(context);
             titleView.setLines(1);
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
-            titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider));
+            ThemeBind.textColor(titleView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             cell.addView(titleView, LayoutHelper.createFrameRelatively(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL, 52, 0, 8, 0));
 
@@ -208,7 +210,7 @@ public class BackButtonMenu {
             layout.addView(cell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44, 0, Gravity.NO_GRAVITY, 0, first ? 3 : 0, 0, last ? 3 : 0));
             if (addDivider) {
                 FrameLayout gap = new FrameLayout(context);
-                gap.setBackgroundColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuSeparator, resourcesProvider));
+                ThemeBind.backgroundColor(gap, Theme.key_actionBarDefaultSubmenuSeparator, resourcesProvider);
                 gap.setTag(R.id.fit_width_tag, 1);
                 layout.addView(gap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 8));
             }
@@ -338,8 +340,8 @@ public class BackButtonMenu {
             for (int i = 0; i < count; ++i) {
                 BaseFragment fragment = fragmentsStack.get(i);
                 Class activity;
-                TLRPC.Chat chat;
-                TLRPC.User user = null;
+                TLGen_Chat chat;
+                TLGen_User user = null;
                 long dialogId;
                 int folderId, filterId;
                 if (fragment instanceof ChatActivity) {
@@ -413,7 +415,7 @@ public class BackButtonMenu {
         return dialogs;
     }
 
-    public static void addToPulledDialogs(BaseFragment thisFragment, int stackIndex, TLRPC.Chat chat, TLRPC.User user, TLRPC.TL_forumTopic topic, long dialogId, int folderId, int filterId) {
+    public static void addToPulledDialogs(BaseFragment thisFragment, int stackIndex, TLGen_Chat chat, TLGen_User user, TLRPC.TL_forumTopic topic, long dialogId, int folderId, int filterId) {
         if (chat == null && user == null) {
             return;
         }

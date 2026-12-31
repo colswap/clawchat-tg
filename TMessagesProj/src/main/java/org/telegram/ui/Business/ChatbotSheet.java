@@ -4,6 +4,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.formatString;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
@@ -24,11 +25,11 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.BottomSheetWithRecyclerListView;
@@ -45,8 +46,8 @@ import java.util.ArrayList;
 
 public class ChatbotSheet extends BottomSheetWithRecyclerListView {
 
-    private final TL_account.TL_connectedBot bot;
-    private final TLRPC.User user;
+    private final TLGen_ConnectedBot bot;
+    private final TLGen_User user;
 
     private final BusinessRecipientsHelper recipientsHelper;
     private final LinearLayout topView;
@@ -60,7 +61,7 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
     private final ButtonWithCounterView terminateButton;
     private final ButtonWithCounterView updateButton;
 
-    public ChatbotSheet(Context context, TL_account.TL_connectedBot bot, Runnable onTerminated, Theme.ResourcesProvider resourcesProvider) {
+    public ChatbotSheet(Context context, TLGen_ConnectedBot bot, Runnable onTerminated, Theme.ResourcesProvider resourcesProvider) {
         super(context, null, false, false, false, ActionBarType.SLIDING, resourcesProvider);
         this.bot = bot;
         this.user = MessagesController.getInstance(currentAccount).getUser(bot.bot_id);
@@ -91,7 +92,7 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
 
         titleView = new TextView(context);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-        titleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         titleView.setGravity(Gravity.CENTER);
         titleView.setTypeface(AndroidUtilities.bold());
         titleView.setText(UserObject.getUserName(user));
@@ -100,7 +101,7 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
 
         subtitleView = new TextView(context);
         subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        subtitleView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(subtitleView, Theme.key_windowBackgroundWhiteGrayText, resourcesProvider);
         subtitleView.setGravity(Gravity.CENTER);
         subtitleView.setText(getString(R.string.SessionBot));
         topView.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 0, 32, 3.66f));
@@ -109,7 +110,7 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
         if (!TextUtils.isEmpty(username)) {
             linkView = new TextView(context);
             linkView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            linkView.setTextColor(getThemedColor(Theme.key_chat_messageLinkIn));
+            ThemeBind.textColor(linkView, Theme.key_chat_messageLinkIn, resourcesProvider);
             linkView.setText("@" + username);
             linkView.setGravity(Gravity.CENTER);
             topView.addView(linkView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 32, 0, 32, 18));
@@ -118,7 +119,8 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
         }
 
         setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        fixNavigationBar(getThemedColor(Theme.key_windowBackgroundGray));
+        fixNavigationBarKey(Theme.key_windowBackgroundGray);
+        fixedNavBarColor = navBarColor;
         recyclerListView.setPadding(backgroundPaddingLeft, 0, backgroundPaddingLeft, dp(48 + 12 + 12));
         recyclerListView.setSections();
         recyclerListView.setOnItemClickListener((view, position) -> {
@@ -136,16 +138,16 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
         }));
 
         terminateButton = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        terminateButton.setColor(getThemedColor(Theme.key_color_red));
+        terminateButton.setColor(themedTerminateColor = getThemedColor(Theme.key_color_red));
         terminateButton.setText(getString(R.string.TerminateSession));
         terminateButton.setOnClickListener(v -> {
             if (terminateButton.isLoading()) return;
             terminateButton.setLoading(true);
 
-            final TL_account.updateConnectedBot req = new TL_account.updateConnectedBot();
+            final TLMethod_account_updateConnectedBot req = new TLMethod_account_updateConnectedBot();
             req.deleted = true;
             req.bot = MessagesController.getInstance(currentAccount).getInputUser(bot.bot_id);
-            req.recipients = new TL_account.TL_inputBusinessBotRecipients();
+            req.recipients = new TLGen_InputBusinessBotRecipients();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
                 AndroidUtilities.runOnUIThread(() -> {
                     BusinessChatbotController.getInstance(currentAccount).invalidate(true);
@@ -164,10 +166,10 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
             if (updateButton.isLoading()) return;
             updateButton.setLoading(true);
 
-            final TL_account.updateConnectedBot req = new TL_account.updateConnectedBot();
+            final TLMethod_account_updateConnectedBot req = new TLMethod_account_updateConnectedBot();
             req.bot = MessagesController.getInstance(currentAccount).getInputUser(bot.bot_id);
             req.recipients = recipientsHelper.getBotInputValue();
-            final TL_account.TL_businessBotRecipients settings = recipientsHelper.getBotValue();
+            final TLGen_BusinessBotRecipients settings = recipientsHelper.getBotValue();
             ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> {
                 AndroidUtilities.runOnUIThread(() -> {
                     BusinessChatbotController.getInstance(currentAccount).invalidate(true);
@@ -326,6 +328,37 @@ public class ChatbotSheet extends BottomSheetWithRecyclerListView {
                 .setInterpolator(CubicBezierInterpolator.EASE_OUT_QUINT)
                 .withEndAction(() -> { if (hasChanges) terminateButton.setVisibility(View.GONE); })
                 .start();
+        }
+    }
+
+    private int fixedNavBarColor;
+    private int themedGrayColor;
+    private int themedTerminateColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            final int themedGray = getThemedColor(Theme.key_windowBackgroundGray);
+            if (themedGray != themedGrayColor) {
+                themedGrayColor = themedGray;
+                setBackgroundColor(themedGray);
+                if (buttonContainer != null) {
+                    buttonContainer.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { Theme.multAlpha(themedGray, 0.0f), themedGray, themedGray }));
+                }
+            }
+            final int red = getThemedColor(Theme.key_color_red);
+            if (terminateButton != null && red != themedTerminateColor) {
+                themedTerminateColor = red;
+                terminateButton.setColor(red);
+            }
+            final int navColor = getThemedColor(Theme.key_windowBackgroundGray);
+            if (navBarColorKey < 0 && navBarColor == fixedNavBarColor && navColor != navBarColor) {
+                fixedNavBarColor = navBarColor = navColor;
+                setOverlayNavBarColor(navColor);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 }

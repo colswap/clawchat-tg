@@ -14,7 +14,6 @@ import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.CharacterStyle;
-import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -26,21 +25,17 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
-import org.telegram.messenger.DialogObject;
-import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.Cells.DialogCell;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.Premium.PremiumPreviewBottomSheet;
 import org.telegram.ui.LaunchActivity;
 import org.telegram.ui.PhotoViewer;
 import org.telegram.ui.PremiumPreviewFragment;
@@ -50,7 +45,6 @@ import org.telegram.ui.Stories.DarkThemeResourceProvider;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -60,7 +54,7 @@ public class PostsSearchContainer extends FrameLayout {
     private final int currentAccount;
     public final UniversalRecyclerView listView;
 
-    private TLRPC.SearchPostsFlood flood;
+    private TLGen_SearchPostsFlood flood;
 
     private final ArrayList<MessageObject> newsMessages = new ArrayList<MessageObject>();
     private int newsMessagesLastRate;
@@ -226,9 +220,8 @@ public class PostsSearchContainer extends FrameLayout {
         final MessagesController messagesController = MessagesController.getInstance(currentAccount);
         final ConnectionsManager connectionsManager = ConnectionsManager.getInstance(currentAccount);
 
-        final TLRPC.TL_channels_searchPosts req = new TLRPC.TL_channels_searchPosts();
-        req.flags |= 2;
-        req.query = lastQuery;
+        final TLMethod_channels_searchPosts req = new TLMethod_channels_searchPosts();
+        req.query = lastQuery == null ? "" : lastQuery;
         req.limit = 30;
         if (news) {
             if (!newsMessages.isEmpty()) {
@@ -237,7 +230,7 @@ public class PostsSearchContainer extends FrameLayout {
                 req.offset_id = lastMessage.getRealId();
                 req.offset_peer = messagesController.getInputPeer(lastMessage.messageOwner.peer_id);
             } else {
-                req.offset_peer = new TLRPC.TL_inputPeerEmpty();
+                req.offset_peer = new TLGen_InputPeer_inputPeerEmpty();
             }
         } else {
             if (!messages.isEmpty()) {
@@ -246,7 +239,7 @@ public class PostsSearchContainer extends FrameLayout {
                 req.offset_id = lastMessage.getRealId();
                 req.offset_peer = messagesController.getInputPeer(lastMessage.messageOwner.peer_id);
             } else {
-                req.offset_peer = new TLRPC.TL_inputPeerEmpty();
+                req.offset_peer = new TLGen_InputPeer_inputPeerEmpty();
             }
         }
         final long paying;
@@ -261,8 +254,8 @@ public class PostsSearchContainer extends FrameLayout {
             reqId = -1;
             loading = false;
             emptyButton.setLoading(false);
-            if (res instanceof TLRPC.messages_Messages) {
-                final TLRPC.messages_Messages r = (TLRPC.messages_Messages) res;
+            if (res instanceof TLGen_messages_Messages) {
+                final TLGen_messages_Messages r = (TLGen_messages_Messages) res;
                 messagesController.putUsers(r.users, false);
                 messagesController.putChats(r.chats, false);
 
@@ -281,24 +274,24 @@ public class PostsSearchContainer extends FrameLayout {
                 }
 
                 if (!news) {
-                    if (r instanceof TLRPC.TL_messages_messagesSlice) {
+                    if (r instanceof TLGen_messages_Messages_messagesSlice) {
                         lastRate = r.next_rate;
                         endReached = (r.flags & 1) == 0;
-                    } else if (r instanceof TLRPC.TL_messages_messages) {
+                    } else if (r instanceof TLGen_messages_Messages_messages) {
                         lastRate = 0;
                         endReached = true;
-                    } else if (r instanceof TLRPC.TL_messages_channelMessages) {
+                    } else if (r instanceof TLGen_messages_Messages_channelMessages) {
                         lastRate = 0;
                         endReached = true;
                     }
                 } else {
-                    if (r instanceof TLRPC.TL_messages_messagesSlice) {
+                    if (r instanceof TLGen_messages_Messages_messagesSlice) {
                         newsMessagesLastRate = r.next_rate;
                         newsMessagesEndReached = (r.flags & 1) == 0;
-                    } else if (r instanceof TLRPC.TL_messages_messages) {
+                    } else if (r instanceof TLGen_messages_Messages_messages) {
                         newsMessagesLastRate = 0;
                         newsMessagesEndReached = true;
-                    } else if (r instanceof TLRPC.TL_messages_channelMessages) {
+                    } else if (r instanceof TLGen_messages_Messages_channelMessages) {
                         newsMessagesLastRate = 0;
                         newsMessagesEndReached = true;
                     }
@@ -410,15 +403,14 @@ public class PostsSearchContainer extends FrameLayout {
             wasEmptyOnFloodLoad = isEmpty && !(messages.isEmpty() && endReached);
         }
         floodLoading = true;
-        final TLRPC.TL_channels_checkSearchPostsFlood req = new TLRPC.TL_channels_checkSearchPostsFlood();
+        final TLMethod_channels_checkSearchPostsFlood req = new TLMethod_channels_checkSearchPostsFlood();
         if (!TextUtils.isEmpty(query)) {
-            req.flags |= 1;
             req.query = query;
         }
         floodLoadingRequestId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             floodLoading = false;
-            if (res instanceof TLRPC.SearchPostsFlood) {
-                flood = (TLRPC.SearchPostsFlood) res;
+            if (res instanceof TLGen_SearchPostsFlood) {
+                flood = (TLGen_SearchPostsFlood) res;
                 if (flood.query_is_free) {
                     load(false);
                 } else {
@@ -523,7 +515,7 @@ public class PostsSearchContainer extends FrameLayout {
             emptyUnderButtonTextView.setText(getString(R.string.SearchPostsPremium));
         } else if (!TextUtils.isEmpty(lastQuery) && messages.isEmpty() && endReached) {
             if (emptyImageView.getImageReceiver().getImageDrawable() == null) {
-                emptyImageView.setImageDrawable(new RLottieDrawable(R.raw.utyan_empty, "utyan_empty", dp(130), dp(130)));
+                emptyImageView.setImageDrawable(new RLottieDrawable(R.raw.utyan_empty, dp(130), dp(130)));
             }
             emptyImageView.setVisibility(View.VISIBLE);
             emptyTitleView.setText(getString(R.string.SearchPostsNotFound));

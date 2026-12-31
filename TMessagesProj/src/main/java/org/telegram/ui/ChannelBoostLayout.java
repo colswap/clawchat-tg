@@ -8,8 +8,6 @@ import android.animation.AnimatorListenerAdapter;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.Drawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -35,8 +33,10 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.FixedHeightEmptyCell;
 import org.telegram.ui.Cells.ManageChatTextCell;
 import org.telegram.ui.Cells.ShadowSectionCell;
@@ -44,7 +44,6 @@ import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Charts.view_data.ChartHeaderView;
 import org.telegram.ui.Components.Bulletin;
-import org.telegram.ui.Components.CombinedDrawable;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.LinkActionView;
 import org.telegram.ui.Components.ListView.AdapterWithDiffUtils;
@@ -56,7 +55,6 @@ import org.telegram.ui.Components.Premium.boosts.cells.statistics.GiveawayCell;
 import org.telegram.ui.Components.RLottieImageView;
 import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.ScrollSlidingTextTabStrip;
-import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
 import org.telegram.ui.Stars.StarsController;
 import org.telegram.ui.Stars.StarsIntroActivity;
 
@@ -89,7 +87,7 @@ public class ChannelBoostLayout extends FrameLayout {
     int currentAccount = UserConfig.selectedAccount;
     BaseFragment fragment;
 
-    TL_stories.TL_premium_boostsStatus boostsStatus;
+    TLGen_premium_BoostsStatus boostsStatus;
 
     private final Theme.ResourcesProvider resourcesProvider;
     private ScrollSlidingTextTabStrip boostsTabs;
@@ -130,6 +128,7 @@ public class ChannelBoostLayout extends FrameLayout {
                     break;
                 case DIVIDER_VIEW_TYPE:
                     view = new ShadowSectionCell(parent.getContext(), 12, Theme.getColor(Theme.key_windowBackgroundGray));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray);
                     break;
                 case OVERVIEW_TYPE:
                     view = new StatisticActivity.OverviewCell(getContext());
@@ -145,6 +144,7 @@ public class ChannelBoostLayout extends FrameLayout {
                 case HEADER_VIEW_TYPE_TABS:
                     boostsTabs = new ScrollSlidingTextTabStrip(fragment.getContext(), resourcesProvider);
                     boostsTabs.setColors(Theme.key_profile_tabSelectedLine, Theme.key_profile_tabSelectedText, Theme.key_profile_tabText, Theme.key_profile_tabSelector);
+                    boostsTabs.setCompactPills(true);
                     FrameLayout frameLayoutWrapper = new FrameLayout(fragment.getContext()) {
                         private final Paint dividerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -207,7 +207,7 @@ public class ChannelBoostLayout extends FrameLayout {
                     TextView textView = new TextView(getContext());
                     textView.setText(LocaleController.getString(isChannel() ? R.string.NoBoostersHint : R.string.NoBoostersGroupHint));
                     textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                    textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+                    ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText);
                     textView.setGravity(Gravity.CENTER);
                     frameLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 16, 0, 0));
                     view = frameLayout;
@@ -255,7 +255,7 @@ public class ChannelBoostLayout extends FrameLayout {
                 overviewCell.setData(3, String.valueOf(Math.max(0, boostsStatus.next_level_boosts - boostsStatus.boosts)), null, LocaleController.getString(R.string.BoostsToLevel));
             } else if (holder.getItemViewType() == USER_VIEW_TYPE) {
                 TL_stories.Boost booster = items.get(position).booster;
-                TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(booster.user_id);
+                TLGen_User user = MessagesController.getInstance(currentAccount).getUser(booster.user_id);
                 GiftedUserCell userCell = (GiftedUserCell) holder.itemView;
                 String str = booster.multiplier > 1
                         ? LocaleController.formatString("BoostsExpireOn", R.string.BoostsExpireOn, LocaleController.formatDate(booster.expires))
@@ -278,14 +278,14 @@ public class ChannelBoostLayout extends FrameLayout {
                 linkActionView.setLink(items.get(position).title);
             } else if (holder.getItemViewType() == SHOW_PREPARED_GIVE_AWAY) {
                 ItemInternal item = items.get(position);
-                TL_stories.PrepaidGiveaway prepaidGiveaway = item.prepaidGiveaway;
+                TLGen_PrepaidGiveaway prepaidGiveaway = item.prepaidGiveaway;
                 GiveawayCell giveawayCell = (GiveawayCell) holder.itemView;
-                if (prepaidGiveaway instanceof TL_stories.TL_prepaidGiveaway) {
+                if (prepaidGiveaway instanceof TLGen_PrepaidGiveaway_prepaidGiveaway) {
                     String name = LocaleController.formatPluralString("BoostingTelegramPremiumCountPlural", prepaidGiveaway.quantity);
-                    String info = LocaleController.formatPluralString("BoostingSubscriptionsCountPlural", prepaidGiveaway.quantity, LocaleController.formatPluralString("PrepaidGiveawayMonths", ((TL_stories.TL_prepaidGiveaway) prepaidGiveaway).months));
+                    String info = LocaleController.formatPluralString("BoostingSubscriptionsCountPlural", prepaidGiveaway.quantity, LocaleController.formatPluralString("PrepaidGiveawayMonths", ((TLGen_PrepaidGiveaway_prepaidGiveaway) prepaidGiveaway).months));
                     giveawayCell.setData(prepaidGiveaway, name, info, 0, !item.isLast);
-                } else if (prepaidGiveaway instanceof TL_stories.TL_prepaidStarsGiveaway) {
-                    TL_stories.TL_prepaidStarsGiveaway starsGiveaway = (TL_stories.TL_prepaidStarsGiveaway) prepaidGiveaway;
+                } else if (prepaidGiveaway instanceof TLGen_PrepaidGiveaway_prepaidStarsGiveaway) {
+                    TLGen_PrepaidGiveaway_prepaidStarsGiveaway starsGiveaway = (TLGen_PrepaidGiveaway_prepaidStarsGiveaway) prepaidGiveaway;
                     String name = LocaleController.formatPluralStringComma("BoostingStarsCountPlural", (int) starsGiveaway.stars);
                     String info = LocaleController.formatPluralString("AmongWinners", starsGiveaway.quantity);
                     giveawayCell.setData(prepaidGiveaway, name, info, 0, !item.isLast);
@@ -298,7 +298,7 @@ public class ChannelBoostLayout extends FrameLayout {
                     remTotalGifts = totalGifts;
                     boostsTabs.removeTabs();
                     boostsTabs.addTextTab(TAB_BOOSTS, LocaleController.formatPluralString("BoostingBoostsCount", totalBoosts));
-                    if (MessagesController.getInstance(currentAccount).giveawayGiftsPurchaseAvailable && totalGifts > 0 && totalGifts != totalBoosts) {
+                    if (MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get() && totalGifts > 0 && totalGifts != totalBoosts) {
                         boostsTabs.addTextTab(TAB_GIFTS, LocaleController.formatPluralString("BoostingGiftsCount", totalGifts));
                     }
                     boostsTabs.setInitialTabId(selectedTab);
@@ -319,10 +319,9 @@ public class ChannelBoostLayout extends FrameLayout {
     };
 
     public final RecyclerListView listView;
-    public IBlur3Capture iBlur3Capture;
     boolean usersLoading;
     private LinearLayout progressLayout;
-    private TLRPC.Chat currentChat;
+    private TLGen_Chat currentChat;
 
     public ChannelBoostLayout(BaseFragment fragment, long dialogId, Theme.ResourcesProvider resourcesProvider) {
         super(fragment.getContext());
@@ -333,7 +332,7 @@ public class ChannelBoostLayout extends FrameLayout {
         this.currentChat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
         listView = new RecyclerListView(context);
         listView.setSections(true);
-        listView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+        listView.setCaptureSectionsDecoratorAllowed(true);
         listView.setLayoutManager(new LinearLayoutManager(context));
         DefaultItemAnimator defaultItemAnimator = new DefaultItemAnimator();
         defaultItemAnimator.setSupportsChangeAnimations(false);
@@ -411,7 +410,7 @@ public class ChannelBoostLayout extends FrameLayout {
             if (boostsStatus.prepaid_giveaways.size() > 0) {
                 items.add(new ItemInternal(HEADER_VIEW_TYPE_SMALL, LocaleController.getString(R.string.BoostingPreparedGiveaways)));
                 for (int i = 0; i < boostsStatus.prepaid_giveaways.size(); i++) {
-                    TL_stories.PrepaidGiveaway prepaidGiveaway = boostsStatus.prepaid_giveaways.get(i);
+                    TLGen_PrepaidGiveaway prepaidGiveaway = boostsStatus.prepaid_giveaways.get(i);
                     items.add(new ItemInternal(SHOW_PREPARED_GIVE_AWAY, prepaidGiveaway, i == boostsStatus.prepaid_giveaways.size() - 1));
                 }
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(R.string.BoostingSelectPaidGiveaway)));
@@ -452,7 +451,7 @@ public class ChannelBoostLayout extends FrameLayout {
 
             items.add(new ItemInternal(HEADER_VIEW_TYPE, LocaleController.getString(R.string.LinkForBoosting)));
             items.add(new ItemInternal(LINK_VIEW_TYPE, boostsStatus.boost_url));
-            if (MessagesController.getInstance(currentAccount).giveawayGiftsPurchaseAvailable && ChatObject.hasAdminRights(currentChat)) {
+            if (MessagesController.getInstance(currentAccount).config.giveawayGiftsPurchaseAvailable.get() && ChatObject.hasAdminRights(currentChat)) {
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(isChannel() ? R.string.BoostingShareThisLink : R.string.BoostingShareThisLinkGroup)));
                 items.add(new ItemInternal(SHOW_BOOST_BY_GIFTS, true));
                 items.add(new ItemInternal(DIVIDER_TEXT_VIEW_TYPE, LocaleController.getString(isChannel() ? R.string.BoostingGetMoreBoosts2 : R.string.BoostingGetMoreBoostsGroup)));
@@ -521,7 +520,7 @@ public class ChannelBoostLayout extends FrameLayout {
     }
 
     private void loadOnlyBoosts(CountDownLatch latch, Runnable after) {
-        TL_stories.TL_premium_getBoostsList listReq = new TL_stories.TL_premium_getBoostsList();
+        TLMethod_premium_getBoostsList listReq = new TLMethod_premium_getBoostsList();
         listReq.limit = limitBoosts;
         listReq.offset = lastBoostsOffset;
         listReq.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
@@ -532,7 +531,7 @@ public class ChannelBoostLayout extends FrameLayout {
             }
             if (response != null) {
                 limitBoosts = 20;
-                TL_stories.TL_premium_boostsList list = (TL_stories.TL_premium_boostsList) response;
+                TLGen_premium_BoostsList list = (TLGen_premium_BoostsList) response;
                 MessagesController.getInstance(currentAccount).putUsers(list.users, false);
                 lastBoostsOffset = list.next_offset;
                 boosters.addAll(list.boosts);
@@ -551,7 +550,7 @@ public class ChannelBoostLayout extends FrameLayout {
     }
 
     private void loadOnlyGifts(CountDownLatch latch, Runnable after) {
-        TL_stories.TL_premium_getBoostsList listReq = new TL_stories.TL_premium_getBoostsList();
+        TLMethod_premium_getBoostsList listReq = new TLMethod_premium_getBoostsList();
         listReq.limit = limitGifts;
         listReq.gifts = true;
         listReq.offset = lastGiftsOffset;
@@ -563,7 +562,7 @@ public class ChannelBoostLayout extends FrameLayout {
             }
             if (response != null) {
                 limitGifts = 20;
-                TL_stories.TL_premium_boostsList list = (TL_stories.TL_premium_boostsList) response;
+                TLGen_premium_BoostsList list = (TLGen_premium_BoostsList) response;
                 MessagesController.getInstance(currentAccount).putUsers(list.users, false);
                 lastGiftsOffset = list.next_offset;
                 gifts.addAll(list.boosts);
@@ -585,7 +584,7 @@ public class ChannelBoostLayout extends FrameLayout {
 
         String title;
         TL_stories.Boost booster;
-        TL_stories.PrepaidGiveaway prepaidGiveaway;
+        TLGen_PrepaidGiveaway prepaidGiveaway;
         boolean isLast;
         int tab;
 
@@ -601,7 +600,7 @@ public class ChannelBoostLayout extends FrameLayout {
             this.tab = tab;
         }
 
-        public ItemInternal(int viewType, TL_stories.PrepaidGiveaway prepaidGiveaway, boolean isLast) {
+        public ItemInternal(int viewType, TLGen_PrepaidGiveaway prepaidGiveaway, boolean isLast) {
             super(viewType, true);
             this.prepaidGiveaway = prepaidGiveaway;
             this.isLast = isLast;
@@ -644,14 +643,14 @@ public class ChannelBoostLayout extends FrameLayout {
         TextView loadingTitle = new TextView(context);
         loadingTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         loadingTitle.setTypeface(AndroidUtilities.bold());
-        loadingTitle.setTextColor(Theme.getColor(Theme.key_player_actionBarTitle));
+        ThemeBind.textColor(loadingTitle, Theme.key_player_actionBarTitle);
         loadingTitle.setTag(Theme.key_player_actionBarTitle);
         loadingTitle.setText(LocaleController.getString(R.string.LoadingStats));
         loadingTitle.setGravity(Gravity.CENTER_HORIZONTAL);
 
         TextView loadingSubtitle = new TextView(context);
         loadingSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
-        loadingSubtitle.setTextColor(Theme.getColor(Theme.key_player_actionBarSubtitle));
+        ThemeBind.textColor(loadingSubtitle, Theme.key_player_actionBarSubtitle);
         loadingSubtitle.setTag(Theme.key_player_actionBarSubtitle);
         loadingSubtitle.setText(LocaleController.getString(R.string.LoadingStatsDescription));
         loadingSubtitle.setGravity(Gravity.CENTER_HORIZONTAL);

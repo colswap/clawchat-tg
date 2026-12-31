@@ -10,26 +10,30 @@ import android.os.Bundle;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import androidx.annotation.Nullable;
+
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotWebViewVibrationEffect;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_account;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.SimpleActionBarDoneButton;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.TextCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AlertsCreator;
 import org.telegram.ui.Components.BulletinFactory;
-import org.telegram.ui.Components.CircularProgressDrawable;
-import org.telegram.ui.Components.CrossfadeDrawable;
 import org.telegram.ui.Components.LayoutHelper;
+import org.telegram.ui.Components.RecyclerListView;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.UniversalAdapter;
 import org.telegram.ui.Components.UniversalRecyclerView;
@@ -39,18 +43,22 @@ import java.util.ArrayList;
 public class AwayMessagesActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
 
     private static final int done_button = 1;
-    private CrossfadeDrawable doneButtonDrawable;
-    private ActionBarMenuItem doneButton;
+    private SimpleActionBarDoneButton doneButton;
 
     private UniversalRecyclerView listView;
     private BusinessRecipientsHelper recipientsHelper;
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(getString(R.string.BusinessAway));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        setHasOwnBackground(true);
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setTitle(getString(R.string.BusinessAway));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -63,14 +71,10 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
             }
         });
 
-        Drawable checkmark = context.getResources().getDrawable(R.drawable.ic_ab_done).mutate();
-        checkmark.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultIcon), PorterDuff.Mode.MULTIPLY));
-        doneButtonDrawable = new CrossfadeDrawable(checkmark, new CircularProgressDrawable(Theme.getColor(Theme.key_actionBarDefaultIcon)));
-        doneButton = actionBar.createMenu().addItemWithWidth(done_button, doneButtonDrawable, AndroidUtilities.dp(56), LocaleController.getString(R.string.Done));
+        doneButton = simpleActionBar.createDoneButton(done_button, LocaleController.getString(R.string.Save));
         checkDone(false);
 
         FrameLayout contentView = new FrameLayout(context);
-        contentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
 
         recipientsHelper = new BusinessRecipientsHelper(this, () -> {
             listView.adapter.update(true);
@@ -83,9 +87,9 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
 
         listView = new UniversalRecyclerView(this, this::fillItems, this::onClick, null);
         listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.adapter.setApplyBackground(false);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        actionBar.setAdaptiveBackground(listView, true);
 
         setValue();
 
@@ -98,7 +102,7 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
         if (valueSet) return;
 
         final long selfId = getUserConfig().getClientUserId();
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(selfId);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(selfId);
         if (userFull == null) {
             getMessagesController().loadUserInfo(getUserConfig().getCurrentUser(), true, getClassGuid());
             return;
@@ -113,16 +117,16 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
         if (recipientsHelper != null) {
             recipientsHelper.setValue(currentValue == null ? null : currentValue.recipients);
         }
-        if (currentValue != null && currentValue.schedule instanceof TL_account.TL_businessAwayMessageScheduleCustom) {
+        if (currentValue != null && currentValue.schedule instanceof TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleCustom) {
             schedule = currentValueScheduleType = SCHEDULE_CUSTOM;
-            scheduleCustomStart = currentScheduleCustomStart = ((TL_account.TL_businessAwayMessageScheduleCustom) currentValue.schedule).start_date;
-            scheduleCustomEnd =currentScheduleCustomEnd = ((TL_account.TL_businessAwayMessageScheduleCustom) currentValue.schedule).end_date;
+            scheduleCustomStart = currentScheduleCustomStart = ((TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleCustom) currentValue.schedule).start_date;
+            scheduleCustomEnd =currentScheduleCustomEnd = ((TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleCustom) currentValue.schedule).end_date;
         } else {
             scheduleCustomStart = getConnectionsManager().getCurrentTime();
             scheduleCustomEnd = getConnectionsManager().getCurrentTime() + 60 * 60 * 24;
-            if (currentValue != null && currentValue.schedule instanceof TL_account.TL_businessAwayMessageScheduleAlways) {
+            if (currentValue != null && currentValue.schedule instanceof TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleAlways) {
                 schedule = currentValueScheduleType = SCHEDULE_ALWAYS;
-            } else if (currentValue != null && currentValue.schedule instanceof TL_account.TL_businessAwayMessageScheduleOutsideWorkHours) {
+            } else if (currentValue != null && currentValue.schedule instanceof TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleOutsideWorkHours) {
                 schedule = currentValueScheduleType = SCHEDULE_OUTSIDE_HOURS;
             } else {
                 schedule = currentValueScheduleType = SCHEDULE_ALWAYS;
@@ -164,19 +168,12 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
     private void checkDone(boolean animated) {
         if (doneButton == null) return;
         final boolean hasChanges = hasChanges();
-        doneButton.setEnabled(hasChanges);
-        if (animated) {
-            doneButton.animate().alpha(hasChanges ? 1.0f : 0.0f).scaleX(hasChanges ? 1.0f : 0.0f).scaleY(hasChanges ? 1.0f : 0.0f).setDuration(180).start();
-        } else {
-            doneButton.setAlpha(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleX(hasChanges ? 1.0f : 0.0f);
-            doneButton.setScaleY(hasChanges ? 1.0f : 0.0f);
-        }
+        doneButton.setActive(hasChanges, animated);
     }
 
     private int shiftDp = -4;
     private void processDone() {
-        if (doneButtonDrawable.getProgress() > 0f) return;
+        if (doneButton.isLoading()) return;
 
         if (!hasChanges()) {
             finishFragment();
@@ -195,29 +192,28 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
             return;
         }
 
-        doneButtonDrawable.animateToProgress(1f);
-        TLRPC.UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
-        TL_account.updateBusinessAwayMessage req = new TL_account.updateBusinessAwayMessage();
+        doneButton.setLoading(true, true);
+        TLGen_UserFull userFull = getMessagesController().getUserFull(getUserConfig().getClientUserId());
+        TLMethod_account_updateBusinessAwayMessage req = new TLMethod_account_updateBusinessAwayMessage();
         if (enabled) {
             req.message = new TL_account.TL_inputBusinessAwayMessage();
             req.message.offline_only = offline_only;
             req.message.shortcut_id = reply.id;
             req.message.recipients = recipientsHelper.getInputValue();
             if (schedule == SCHEDULE_ALWAYS) {
-                req.message.schedule = new TL_account.TL_businessAwayMessageScheduleAlways();
+                req.message.schedule = new TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleAlways();
             } else if (schedule == SCHEDULE_OUTSIDE_HOURS) {
-                req.message.schedule = new TL_account.TL_businessAwayMessageScheduleOutsideWorkHours();
+                req.message.schedule = new TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleOutsideWorkHours();
             } else if (schedule == SCHEDULE_CUSTOM) {
-                TL_account.TL_businessAwayMessageScheduleCustom custom = new TL_account.TL_businessAwayMessageScheduleCustom();
+                TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleCustom custom = new TLGen_BusinessAwayMessageSchedule_businessAwayMessageScheduleCustom();
                 custom.start_date = scheduleCustomStart;
                 custom.end_date = scheduleCustomEnd;
                 req.message.schedule = custom;
             }
-            req.flags |= 1;
 
             if (userFull != null) {
                 userFull.flags2 |= 8;
-                userFull.business_away_message = new TL_account.TL_businessAwayMessage();
+                userFull.business_away_message = new TLGen_BusinessAwayMessage();
                 userFull.business_away_message.offline_only = offline_only;
                 userFull.business_away_message.shortcut_id = reply.id;
                 userFull.business_away_message.recipients = recipientsHelper.getValue();
@@ -232,10 +228,10 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
 
         getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
             if (err != null) {
-                doneButtonDrawable.animateToProgress(0f);
+                doneButton.setLoading(false, true);
                 BulletinFactory.showError(err);
-            } else if (res instanceof TLRPC.TL_boolFalse) {
-                doneButtonDrawable.animateToProgress(0f);
+            } else if (TLGen_Bool.boolFalse.is(res)) {
+                doneButton.setLoading(false, true);
                 BulletinFactory.of(this).createErrorBulletin(LocaleController.getString(R.string.UnknownError)).show();
             } else {
                 finishFragment();
@@ -264,7 +260,7 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
         return super.onBackPressed(invoked);
     }
 
-    public TL_account.TL_businessAwayMessage currentValue;
+    public TLGen_BusinessAwayMessage currentValue;
     public int currentValueScheduleType;
 
     public boolean enabled;
@@ -391,8 +387,8 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.quickRepliesUpdated);
-        getNotificationCenter().addObserver(this, NotificationCenter.userInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.quickRepliesUpdated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.userInfoDidLoad);
         QuickRepliesController.getInstance(currentAccount).load();
         setValue();
         return super.onFragmentCreate();
@@ -410,9 +406,9 @@ public class AwayMessagesActivity extends BaseFragment implements NotificationCe
         return true;
     }
 
+    @Nullable
     @Override
-    public void onInsets(int left, int top, int right, int bottom) {
-        listView.setPadding(0, 0, 0, bottom);
-        listView.setClipToPadding(false);
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
     }
 }

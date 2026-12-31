@@ -26,9 +26,10 @@ import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.GroupCreateUserCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
@@ -46,7 +47,7 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
     private static final int CONTENT_VIEWS_COUNT = 3;
     private static final int CONTAINER_HEIGHT_DP = 120;
 
-    public static void show(ArrayList<TLRPC.Peer> peers, BaseFragment fragment, long dialogId, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
+    public static void show(ArrayList<TLGen_Peer> peers, BaseFragment fragment, long dialogId, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
         if (peers.isEmpty()) {
             return;
         }
@@ -59,19 +60,19 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
     }
 
     private final JoinCallAlert.JoinCallAlertDelegate joinCallDelegate;
-    private final List<TLRPC.Peer> chats;
+    private final List<TLGen_Peer> chats;
     private final boolean needSelector;
     private final boolean canRtmpStream;
     private final boolean isChannelOrGiga;
     private boolean isScheduleSelected;
-    private TLRPC.Peer selectedPeer;
-    private TLRPC.InputPeer selectAfterDismiss;
+    private TLGen_Peer selectedPeer;
+    private TLGen_InputPeer selectAfterDismiss;
     private final BaseFragment fragment;
     private final long dialogId;
 
-    public CreateGroupCallBottomSheet(BaseFragment fragment, ArrayList<TLRPC.Peer> arrayList, long dialogId, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
+    public CreateGroupCallBottomSheet(BaseFragment fragment, ArrayList<TLGen_Peer> arrayList, long dialogId, JoinCallAlert.JoinCallAlertDelegate joinCallDelegate) {
         super(fragment, false, false);
-        TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
         this.fragment = fragment;
         this.dialogId = dialogId;
         this.topPadding = 0.26f;
@@ -103,8 +104,8 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
                 ? LocaleController.formatString(R.string.VoipChannelStartVoiceChat)
                 : LocaleController.formatString(R.string.VoipGroupStartVoiceChat)
         );
-        startBtn.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
-        startBtn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), Theme.getColor(Theme.key_featuredStickers_addButton), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)));
+        ThemeBind.textColor(startBtn, Theme.key_featuredStickers_buttonText);
+        ThemeBind.selectorBackground(startBtn, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), Theme.getColor(Theme.key_featuredStickers_addButton), ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_windowBackgroundWhite), 120)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.alpha(Theme.key_windowBackgroundWhite, 120));
         containerView.addView(startBtn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, 6 + 48 + 6));
 
         TextView scheduleBtn = new TextView(context);
@@ -120,8 +121,8 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             scheduleBtn.setLetterSpacing(0.025f);
         }
-        scheduleBtn.setTextColor(Theme.getColor(Theme.key_featuredStickers_addButton));
-        scheduleBtn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_addButton), 120)));
+        ThemeBind.textColor(scheduleBtn, Theme.key_featuredStickers_addButton);
+        ThemeBind.selectorBackground(scheduleBtn, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), Color.TRANSPARENT, ColorUtils.setAlphaComponent(Theme.getColor(Theme.key_featuredStickers_addButton), 120)), null, ThemeBind.alpha(Theme.key_featuredStickers_addButton, 120));
         containerView.addView(scheduleBtn, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM, 16, 0, 16, 6));
 
         startBtn.setOnClickListener(view -> {
@@ -200,7 +201,7 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
                         break;
                     case HOLDER_TYPE_SHADOW_TEXT:
                         TextInfoPrivacyCell cell = new TextInfoPrivacyCell(context);
-                        cell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+                        ThemeBind.backgroundColor(cell, Theme.key_windowBackgroundGray, resourcesProvider);
                         cell.setTopPadding(17);
                         cell.setBottomPadding(17);
                         view = cell;
@@ -213,7 +214,7 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
             @Override
             public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
                 if (holder.getItemViewType() == HOLDER_TYPE_USER) {
-                    TLRPC.Peer peer = chats.get(position - CONTENT_VIEWS_COUNT);
+                    TLGen_Peer peer = chats.get(position - CONTENT_VIEWS_COUNT);
                     long did = MessageObject.getPeerId(peer);
                     TLObject object;
                     String status;
@@ -281,13 +282,13 @@ public class CreateGroupCallBottomSheet extends BottomSheetWithRecyclerListView 
                     : LocaleController.formatString(R.string.StartVoipChatTitle)
             );
             title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
-            title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(title, Theme.key_windowBackgroundWhiteBlackText);
             addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL, 0, 14, 0, 7));
 
             TextView description = new TextView(context);
             description.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             description.setGravity(Gravity.CENTER_HORIZONTAL);
-            description.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+            ThemeBind.textColor(description, Theme.key_dialogTextBlack);
             description.setText(isChannelOrGiga
                     ? LocaleController.formatString(R.string.VoipChannelStart2)
                     : LocaleController.formatString(R.string.VoipGroupStart2)

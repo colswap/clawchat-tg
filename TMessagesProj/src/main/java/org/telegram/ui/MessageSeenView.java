@@ -1,5 +1,6 @@
 package org.telegram.ui;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
@@ -33,10 +34,12 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
+import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.AvatarsDrawable;
 import org.telegram.ui.Components.AvatarsImageView;
@@ -51,7 +54,7 @@ import org.telegram.ui.Components.StatusBadgeComponent;
 import java.util.ArrayList;
 import java.util.HashMap;
 
-public class MessageSeenView extends FrameLayout {
+public class MessageSeenView extends FrameLayout implements Theme.Colorable {
 
     ArrayList<Long> peerIds = new ArrayList<>();
     ArrayList<Integer> dates = new ArrayList<>();
@@ -64,7 +67,7 @@ public class MessageSeenView extends FrameLayout {
 
     FlickerLoadingView flickerLoadingView;
 
-    public MessageSeenView(@NonNull Context context, int currentAccount, MessageObject messageObject, TLRPC.Chat chat) {
+    public MessageSeenView(@NonNull Context context, int currentAccount, MessageObject messageObject, TLGen_Chat chat) {
         super(context);
         this.currentAccount = currentAccount;
         isVoice = (messageObject.isRoundVideo() || messageObject.isVoice());
@@ -86,16 +89,16 @@ public class MessageSeenView extends FrameLayout {
         avatarsImageView.setAvatarsTextSize(AndroidUtilities.dp(22));
         addView(avatarsImageView, LayoutHelper.createFrame(24 + 12 + 12 + 8, LayoutHelper.MATCH_PARENT, Gravity.RIGHT | Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
 
-        titleView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem));
+        ThemeBind.textColor(titleView, Theme.key_actionBarDefaultSubmenuItem);
 
-        TLRPC.TL_messages_getMessageReadParticipants req = new TLRPC.TL_messages_getMessageReadParticipants();
+        TLMethod_messages_getMessageReadParticipants req = new TLMethod_messages_getMessageReadParticipants();
         req.msg_id = messageObject.getId();
         req.peer = MessagesController.getInstance(currentAccount).getInputPeer(messageObject.getDialogId());
 
         iconView = new ImageView(context);
         addView(iconView, LayoutHelper.createFrame(24, 24, Gravity.LEFT | Gravity.CENTER_VERTICAL, 11, 0, 0, 0));
         Drawable drawable = ContextCompat.getDrawable(context, isVoice ? R.drawable.msg_played : R.drawable.msg_seen).mutate();
-        drawable.setColorFilter(new PorterDuffColorFilter(Theme.getColor(Theme.key_actionBarDefaultSubmenuItemIcon), PorterDuff.Mode.MULTIPLY));
+        ThemeBind.drawableColorFilter(this, drawable, Theme.key_actionBarDefaultSubmenuItemIcon, PorterDuff.Mode.MULTIPLY);
         iconView.setImageDrawable(drawable);
 
         avatarsImageView.setAlpha(0);
@@ -114,13 +117,13 @@ public class MessageSeenView extends FrameLayout {
                 ArrayList<Pair<Long, Integer>> allPeers = new ArrayList<>();
                 for (int i = 0, n = vector.objects.size(); i < n; i++) {
                     Object object = vector.objects.get(i);
-                    if (object instanceof TLRPC.TL_readParticipantDate) {
-                        int date = ((TLRPC.TL_readParticipantDate) object).date;
-                        Long peerId = ((TLRPC.TL_readParticipantDate) object).user_id;
+                    if (object instanceof TLGen_ReadParticipantDate) {
+                        int date = ((TLGen_ReadParticipantDate) object).date;
+                        Long peerId = ((TLGen_ReadParticipantDate) object).user_id;
                         if (finalFromId == peerId) {
                             continue;
                         }
-                        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(peerId);
+                        TLGen_User user = MessagesController.getInstance(currentAccount).getUser(peerId);
                         allPeers.add(new Pair<>(peerId, date));
                         if (true || user == null) {
                             unknownUsers.add(peerId);
@@ -133,7 +136,7 @@ public class MessageSeenView extends FrameLayout {
                             continue;
                         }
                         if (peerId > 0) {
-                            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(peerId);
+                            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(peerId);
                             allPeers.add(new Pair<>(peerId, 0));
                             if (true || user == null) {
                                 unknownUsers.add(peerId);
@@ -141,7 +144,7 @@ public class MessageSeenView extends FrameLayout {
                                 usersLocal.put(peerId, user);
                             }
                         } else {
-                            TLRPC.Chat chat1 = MessagesController.getInstance(currentAccount).getChat(-peerId);
+                            TLGen_Chat chat1 = MessagesController.getInstance(currentAccount).getChat(-peerId);
                             allPeers.add(new Pair<>(peerId, 0));
                             if (true || chat1 == null) {
                                 unknownChats.add(peerId);
@@ -162,16 +165,16 @@ public class MessageSeenView extends FrameLayout {
                     updateView();
                 } else {
                     if (ChatObject.isChannel(chat)) {
-                        TLRPC.TL_channels_getParticipants usersReq = new TLRPC.TL_channels_getParticipants();
-                        usersReq.limit = MessagesController.getInstance(currentAccount).chatReadMarkSizeThreshold;
+                        TLMethod_channels_getParticipants usersReq = new TLMethod_channels_getParticipants();
+                        usersReq.limit = MessagesController.getInstance(currentAccount).config.chatReadMarkSizeThreshold.get();
                         usersReq.offset = 0;
-                        usersReq.filter = new TLRPC.TL_channelParticipantsRecent();
+                        usersReq.filter = new TLGen_ChannelParticipantsFilter_channelParticipantsRecent();
                         usersReq.channel = MessagesController.getInstance(currentAccount).getInputChannel(chat.id);
                         ConnectionsManager.getInstance(currentAccount).sendRequest(usersReq, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                             if (response1 != null) {
-                                TLRPC.TL_channels_channelParticipants users = (TLRPC.TL_channels_channelParticipants) response1;
+                                TLGen_channels_ChannelParticipants_channelParticipants users = (TLGen_channels_ChannelParticipants_channelParticipants) response1;
                                 for (int i = 0; i < users.users.size(); i++) {
-                                    TLRPC.User user = users.users.get(i);
+                                    TLGen_User user = users.users.get(i);
                                     MessagesController.getInstance(currentAccount).putUser(user, false);
                                     usersLocal.put(user.id, user);
                                 }
@@ -185,13 +188,13 @@ public class MessageSeenView extends FrameLayout {
                             updateView();
                         }));
                     } else {
-                        TLRPC.TL_messages_getFullChat usersReq = new TLRPC.TL_messages_getFullChat();
+                        TLMethod_messages_getFullChat usersReq = new TLMethod_messages_getFullChat();
                         usersReq.chat_id = chat.id;
                         ConnectionsManager.getInstance(currentAccount).sendRequest(usersReq, (response1, error1) -> AndroidUtilities.runOnUIThread(() -> {
                             if (response1 != null) {
-                                TLRPC.TL_messages_chatFull chatFull = (TLRPC.TL_messages_chatFull) response1;
+                                TLGen_messages_ChatFull chatFull = (TLGen_messages_ChatFull) response1;
                                 for (int i = 0; i < chatFull.users.size(); i++) {
-                                    TLRPC.User user = chatFull.users.get(i);
+                                    TLGen_User user = chatFull.users.get(i);
                                     MessagesController.getInstance(currentAccount).putUser(user, false);
                                     usersLocal.put(user.id, user);
                                 }
@@ -210,7 +213,7 @@ public class MessageSeenView extends FrameLayout {
                 updateView();
             }
         }));
-        setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_dialogButtonSelector), 6, 0));
+        setBackground(Theme.createRadSelectorDrawable(themedSelectorColor = Theme.getColor(Theme.key_dialogButtonSelector), 6, 0));
         setEnabled(false);
     }
 
@@ -344,7 +347,30 @@ public class MessageSeenView extends FrameLayout {
         return listView;
     }
 
-    public static class UserCell extends FrameLayout implements NotificationCenter.NotificationCenterDelegate {
+    public static class UserCell extends FrameLayout implements NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
+
+        @Override
+        public void updateColors() {
+            try {
+                if (statusBadgeComponent != null && statusBadgeComponent.getDrawable() instanceof AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable) {
+                    final AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable drawable = (AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable) statusBadgeComponent.getDrawable();
+                    final int color = Theme.getColor(Theme.key_chats_verifiedBackground);
+                    if (drawable.getColor() != null && drawable.getColor() != color) {
+                        drawable.setColor(color);
+                        if (nameView != null) {
+                            nameView.invalidate();
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        @Override
+        public void addColorKeys(java.util.HashSet<Integer> colors) {
+            colors.add(Theme.key_chats_verifiedBackground);
+        }
 
         private int currentAccount = UserConfig.selectedAccount;
 
@@ -368,7 +394,7 @@ public class MessageSeenView extends FrameLayout {
             nameView.setTextSize(16);
             nameView.setEllipsizeByGradient(!LocaleController.isRTL);
             nameView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            nameView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem));
+            ThemeBind.textColor(nameView, Theme.key_actionBarDefaultSubmenuItem);
             nameView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
 
             statusBadgeComponent = new StatusBadgeComponent(this);
@@ -379,7 +405,7 @@ public class MessageSeenView extends FrameLayout {
             readView.setLines(1);
             readView.setEllipsize(TextUtils.TruncateAt.END);
             readView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            readView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+            ThemeBind.textColor(readView, Theme.key_windowBackgroundWhiteGrayText);
             readView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
 
             if (LocaleController.isRTL) {
@@ -436,8 +462,8 @@ public class MessageSeenView extends FrameLayout {
         @Override
         public void didReceivedNotification(int id, int account, Object... args) {
             if (id == NotificationCenter.userEmojiStatusUpdated) {
-                TLRPC.User user = (TLRPC.User) args[0];
-                TLRPC.User currentUser = object instanceof TLRPC.User ? (TLRPC.User) object : null;
+                TLGen_User user = (TLGen_User) args[0];
+                TLGen_User currentUser = object instanceof TLGen_User ? (TLGen_User) object : null;
                 if (currentUser != null && user != null && currentUser.id == user.id) {
                     this.object = user;
                     updateStatus(true);
@@ -453,7 +479,7 @@ public class MessageSeenView extends FrameLayout {
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             statusBadgeComponent.onAttachedToWindow();
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.userEmojiStatusUpdated);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.userEmojiStatusUpdated);
         }
 
         @Override
@@ -461,6 +487,22 @@ public class MessageSeenView extends FrameLayout {
             super.onDetachedFromWindow();
             statusBadgeComponent.onDetachedFromWindow();
             NotificationCenter.getInstance(currentAccount).removeObserver(this, NotificationCenter.userEmojiStatusUpdated);
+        }
+    }
+
+    private int themedSelectorColor;
+
+    @Override
+    public void updateColors() {
+        try {
+            final int selectorColor = Theme.getColor(Theme.key_dialogButtonSelector);
+            if (getBackground() != null && selectorColor != themedSelectorColor) {
+                themedSelectorColor = selectorColor;
+                Theme.setSelectorDrawableColor(getBackground(), selectorColor, true);
+            }
+            invalidate();
+        } catch (Exception e) {
+            FileLog.e(e);
         }
     }
 }

@@ -26,12 +26,12 @@ import org.telegram.messenger.browser.Browser;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_phone;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.AvatarsImageView;
 import org.telegram.ui.Components.BackupImageView;
@@ -57,23 +57,23 @@ import java.util.stream.Collectors;
 public class GroupCallSheet {
 
     public static void show(Context context, int currentAccount, long dialogId, String slug, Browser.Progress progress) {
-        final TLRPC.TL_inputGroupCallSlug inputGroupCallSlug = new TLRPC.TL_inputGroupCallSlug();
+        final TLGen_InputGroupCall_inputGroupCallSlug inputGroupCallSlug = new TLGen_InputGroupCall_inputGroupCallSlug();
         inputGroupCallSlug.slug = slug;
         show(context, currentAccount, dialogId, inputGroupCallSlug, progress);
     }
 
-    public static void show(Context context, int currentAccount, long dialogId, TLRPC.InputGroupCall inputGroupCall, Browser.Progress progress) {
+    public static void show(Context context, int currentAccount, long dialogId, TLGen_InputGroupCall inputGroupCall, Browser.Progress progress) {
         if (VoIPService.getSharedInstance() != null) {
             final VoIPService voip = VoIPService.getSharedInstance();
             if (voip.conference != null) {
                 boolean same = false;
-                if (inputGroupCall instanceof TLRPC.TL_inputGroupCall) {
+                if (inputGroupCall instanceof TLGen_InputGroupCall_inputGroupCall) {
                     same = (
                         voip.conference.groupCall != null && inputGroupCall.id == voip.conference.groupCall.id ||
-                        voip.conference.inputGroupCall instanceof TLRPC.TL_inputGroupCall && inputGroupCall.id == voip.conference.inputGroupCall.id
+                        voip.conference.inputGroupCall instanceof TLGen_InputGroupCall_inputGroupCall && inputGroupCall.id == voip.conference.inputGroupCall.id
                     );
-                } else if (inputGroupCall instanceof TLRPC.TL_inputGroupCallSlug) {
-                    same = voip.conference.inputGroupCall instanceof TLRPC.TL_inputGroupCallSlug && TextUtils.equals(voip.conference.inputGroupCall.slug, inputGroupCall.slug);
+                } else if (inputGroupCall instanceof TLGen_InputGroupCall_inputGroupCallSlug) {
+                    same = voip.conference.inputGroupCall instanceof TLGen_InputGroupCall_inputGroupCallSlug && TextUtils.equals(voip.conference.inputGroupCall.slug, inputGroupCall.slug);
                 }
                 if (same) {
                     if (LaunchActivity.instance != null) {
@@ -92,7 +92,7 @@ public class GroupCallSheet {
             progressDialog = null;
         }
 
-        final TL_phone.getGroupCall req = new TL_phone.getGroupCall();
+        final TLMethod_phone_getGroupCall req = new TLMethod_phone_getGroupCall();
         req.call = inputGroupCall;
         req.limit = 10;
         final int reqId = ConnectionsManager.getInstance(currentAccount).sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
@@ -102,8 +102,8 @@ public class GroupCallSheet {
             if (progress != null) {
                 progress.end();
             }
-            if (res instanceof TL_phone.groupCall) {
-                final TL_phone.groupCall r = (TL_phone.groupCall) res;
+            if (res instanceof TLGen_phone_GroupCall) {
+                final TLGen_phone_GroupCall r = (TLGen_phone_GroupCall) res;
                 MessagesController.getInstance(currentAccount).putUsers(r.users, false);
                 MessagesController.getInstance(currentAccount).putChats(r.chats, false);
                 if (VoIPService.getSharedInstance() != null) {
@@ -140,9 +140,9 @@ public class GroupCallSheet {
         Context context,
         int currentAccount,
         long dialogId,
-        TLRPC.InputGroupCall inputGroupCall,
-        TLRPC.GroupCall groupCall,
-        ArrayList<TLRPC.GroupCallParticipant> participants
+        TLGen_InputGroupCall inputGroupCall,
+        TLGen_GroupCall groupCall,
+        ArrayList<TLGen_GroupCallParticipant> participants
     ) {
         final Theme.ResourcesProvider resourcesProvider = new DarkThemeResourceProvider();
         final BottomSheet.Builder b = new BottomSheet.Builder(context, false, resourcesProvider);
@@ -152,7 +152,7 @@ public class GroupCallSheet {
         linearLayout.setPadding(dp(14), 0, dp(14), dp(8));
 
         final FrameLayout imageBackgroundView = new FrameLayout(context);
-        imageBackgroundView.setBackground(Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)));
+        ThemeBind.fillBackground(imageBackgroundView, Theme.createCircleDrawable(dp(80), Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider)), ThemeBind.of(Theme.key_featuredStickers_addButton), resourcesProvider);
         final ImageView imageView = new ImageView(context);
         imageView.setImageResource(R.drawable.filled_calls_users);
         imageBackgroundView.addView(imageView, LayoutHelper.createFrame(56, 56, Gravity.CENTER));
@@ -187,7 +187,7 @@ public class GroupCallSheet {
             final int count = Math.min(3, participantIds.size());
             avatarsImageView.setCount(count);
             for (int i = 0; i < count; ++i) {
-                final TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(participantIds.get(i));
+                final TLGen_User user = MessagesController.getInstance(currentAccount).getUser(participantIds.get(i));
                 avatarsImageView.setObject(i, currentAccount, user);
             }
             avatarsImageView.commitTransition(false);
@@ -210,7 +210,7 @@ public class GroupCallSheet {
         checkboxLayout.setPadding(dp(12), dp(8), dp(12), dp(8));
         checkboxLayout.setClipToPadding(false);
         checkboxLayout.setOrientation(LinearLayout.HORIZONTAL);
-        checkboxLayout.setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 20, 20));
+        ThemeBind.selectorBackground(checkboxLayout, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 20, 20), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         final CheckBox2 checkbox = new CheckBox2(context, 24, resourcesProvider);
         checkbox.setColor(Theme.key_radioBackgroundChecked, Theme.key_checkboxDisabled, Theme.key_checkboxCheck);
         checkbox.setDrawUnchecked(true);
@@ -218,7 +218,7 @@ public class GroupCallSheet {
         checkbox.setDrawBackgroundAsArc(10);
         checkboxLayout.addView(checkbox, LayoutHelper.createLinear(26, 26, Gravity.CENTER_VERTICAL, 0, 0, 0, 0));
         final TextView checkboxTextView = new TextView(context);
-        checkboxTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+        ThemeBind.textColor(checkboxTextView, Theme.key_dialogTextBlack, resourcesProvider);
         checkboxTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         checkboxTextView.setText(getString(R.string.GroupCallLinkMicrophone));
         checkboxLayout.addView(checkboxTextView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 9, 0, 0, 0));

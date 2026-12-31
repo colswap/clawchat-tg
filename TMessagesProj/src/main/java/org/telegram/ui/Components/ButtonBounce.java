@@ -3,6 +3,7 @@ package org.telegram.ui.Components;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
+import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.util.Log;
 import android.view.View;
@@ -52,6 +53,8 @@ public class ButtonBounce {
     }
 
     private ValueAnimator animator;
+    private ValueAnimator bounceAnimator;
+    private float bounceScale = 1f;
     private boolean isPressed;
     private float pressedT;
 
@@ -91,12 +94,45 @@ public class ButtonBounce {
         }
     }
 
+    /** The press ends with another motion taking over (a long press): back in step with it, without the spring. */
+    public void release(long duration, TimeInterpolator interpolator) {
+        if (!isPressed) return;
+        setPressed(false);
+        animator.setStartDelay(0);
+        animator.setDuration(duration);
+        animator.setInterpolator(interpolator);
+    }
+
+    public void bounce() {
+        if (bounceAnimator != null) {
+            bounceAnimator.cancel();
+        }
+        bounceAnimator = ValueAnimator.ofFloat(.9f, 1f);
+        bounceAnimator.addUpdateListener(anm -> {
+            bounceScale = (float) anm.getAnimatedValue();
+            invalidate();
+        });
+        bounceAnimator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (animation == bounceAnimator) {
+                    bounceAnimator = null;
+                    bounceScale = 1f;
+                    invalidate();
+                }
+            }
+        });
+        bounceAnimator.setDuration(320);
+        bounceAnimator.setInterpolator(new OvershootInterpolator());
+        bounceAnimator.start();
+    }
+
     public float isPressedProgress() {
         return pressedT;
     }
 
     public float getScale(float diff) {
-        return (1f - diff) + diff * (1f - pressedT);
+        return ((1f - diff) + diff * (1f - pressedT)) * bounceScale;
     }
 
     public boolean isPressed() {

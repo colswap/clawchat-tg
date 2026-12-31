@@ -15,9 +15,10 @@ import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AvatarDrawable;
 import org.telegram.ui.Components.BackupImageView;
 import org.telegram.ui.Components.LayoutHelper;
@@ -29,7 +30,7 @@ public class MemberRequestCell extends FrameLayout {
     private final SimpleTextView nameTextView = new SimpleTextView(getContext());
     private final SimpleTextView statusTextView = new SimpleTextView(getContext());
 
-    private TLRPC.TL_chatInviteImporter importer;
+    private TLGen_ChatInviteImporter importer;
     private boolean isNeedDivider;
 
     public MemberRequestCell(@NonNull Context context, OnClickListener clickListener, boolean isChannel) {
@@ -40,14 +41,14 @@ public class MemberRequestCell extends FrameLayout {
 
         nameTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         nameTextView.setMaxLines(1);
-        nameTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        ThemeBind.textColor(nameTextView, Theme.key_windowBackgroundWhiteBlackText);
         nameTextView.setTextSize(17);
         nameTextView.setTypeface(AndroidUtilities.bold());
         addView(nameTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, LocaleController.isRTL ? 12 : 74, 12, LocaleController.isRTL ? 74 : 12, 0));
 
         statusTextView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
         statusTextView.setMaxLines(1);
-        statusTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        ThemeBind.textColor(statusTextView, Theme.key_windowBackgroundWhiteGrayText);
         statusTextView.setTextSize(14);
         addView(statusTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, LocaleController.isRTL ? 12 : 74, 36, LocaleController.isRTL ? 74 : 12, 0));
 
@@ -58,7 +59,7 @@ public class MemberRequestCell extends FrameLayout {
         addButton.setMaxLines(1);
         addButton.setPadding(btnPadding, 0, btnPadding, 0);
         addButton.setText(isChannel ? LocaleController.getString(R.string.AddToChannel) : LocaleController.getString(R.string.AddToGroup));
-        addButton.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+        ThemeBind.textColor(addButton, Theme.key_featuredStickers_buttonText);
         addButton.setTextSize(14);
         addButton.setTypeface(AndroidUtilities.bold());
         addButton.setOnClickListener(v -> {
@@ -75,7 +76,7 @@ public class MemberRequestCell extends FrameLayout {
         dismissButton.setMaxLines(1);
         dismissButton.setPadding(btnPadding, 0, btnPadding, 0);
         dismissButton.setText(LocaleController.getString(R.string.Dismiss));
-        dismissButton.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText));
+        ThemeBind.textColor(dismissButton, Theme.key_windowBackgroundWhiteBlueText);
         dismissButton.setTextSize(14);
         dismissButton.setTypeface(AndroidUtilities.bold());
         dismissButton.setOnClickListener(v -> {
@@ -90,12 +91,12 @@ public class MemberRequestCell extends FrameLayout {
         addView(dismissButton, dismissLayoutParams);
     }
 
-    public void setData(LongSparseArray<TLRPC.User> users, TLRPC.TL_chatInviteImporter importer, boolean isNeedDivider) {
+    public void setData(LongSparseArray<TLGen_User> users, TLGen_ChatInviteImporter importer, boolean isNeedDivider) {
         this.importer = importer;
         this.isNeedDivider = isNeedDivider;
         setWillNotDraw(!isNeedDivider);
 
-        TLRPC.User user = users.get(importer.user_id);
+        TLGen_User user = users.get(importer.user_id);
         avatarDrawable.setInfo(user);
         avatarImageView.setForUserOrChat(user, avatarDrawable);
         nameTextView.setText(UserObject.getUserName(user));
@@ -105,7 +106,7 @@ public class MemberRequestCell extends FrameLayout {
         } else if (importer.approved_by == 0) {
             statusTextView.setText(LocaleController.formatString("RequestedToJoinAt", R.string.RequestedToJoinAt, dateText));
         } else {
-            TLRPC.User approvedByUser = users.get(importer.approved_by);
+            TLGen_User approvedByUser = users.get(importer.approved_by);
             if (approvedByUser != null) {
                 statusTextView.setText(LocaleController.formatString("AddedBy", R.string.AddedBy, UserObject.getFirstName(approvedByUser), dateText));
             } else {
@@ -114,7 +115,7 @@ public class MemberRequestCell extends FrameLayout {
         }
     }
 
-    public TLRPC.TL_chatInviteImporter getImporter() {
+    public TLGen_ChatInviteImporter getImporter() {
         return importer;
     }
 
@@ -142,8 +143,8 @@ public class MemberRequestCell extends FrameLayout {
 
     public interface OnClickListener {
 
-        void onAddClicked(TLRPC.TL_chatInviteImporter importer);
+        void onAddClicked(TLGen_ChatInviteImporter importer);
 
-        void onDismissClicked(TLRPC.TL_chatInviteImporter importer);
+        void onDismissClicked(TLGen_ChatInviteImporter importer);
     }
 }

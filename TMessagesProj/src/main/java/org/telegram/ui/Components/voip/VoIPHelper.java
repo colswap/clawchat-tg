@@ -41,12 +41,12 @@ import org.telegram.messenger.voip.Instance;
 import org.telegram.messenger.voip.VoIPService;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.SerializedData;
-import org.telegram.tgnet.TLRPC;
-import org.telegram.tgnet.tl.TL_phone;
+import org.telegram.tlgen.*;
 import org.telegram.ui.AccountFrozenAlert;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.CheckBoxCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Components.AlertsCreator;
@@ -73,7 +73,7 @@ public class VoIPHelper {
 
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
-	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+	public static void startCall(TLGen_User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLGen_UserFull userFull, AccountInstance accountInstance) {
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
@@ -121,11 +121,11 @@ public class VoIPHelper {
 		}
 	}
 
-	public static void startCall(TLRPC.Chat chat, TLRPC.InputPeer peer, String hash, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
+	public static void startCall(TLGen_Chat chat, TLGen_InputPeer peer, String hash, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
 		startCall(chat, peer, hash, createCall, null, activity, fragment, accountInstance);
 	}
 
-	public static void startCall(TLRPC.Chat chat, TLRPC.InputPeer peer, String hash, boolean createCall, Boolean checkJoiner, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
+	public static void startCall(TLGen_Chat chat, TLGen_InputPeer peer, String hash, boolean createCall, Boolean checkJoiner, Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
 		if (activity == null) {
 			return;
 		}
@@ -152,7 +152,7 @@ public class VoIPHelper {
 		initiateCall(null, chat, hash, false, false, createCall, checkJoiner, activity, fragment, accountInstance);
 	}
 
-	private static void initiateCall(TLRPC.User user, TLRPC.Chat chat, String hash, boolean videoCall, boolean canVideoCall, boolean createCall, Boolean checkJoiner, final Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
+	private static void initiateCall(TLGen_User user, TLGen_Chat chat, String hash, boolean videoCall, boolean canVideoCall, boolean createCall, Boolean checkJoiner, final Activity activity, BaseFragment fragment, AccountInstance accountInstance) {
 		if (activity == null || user == null && chat == null) {
 			return;
 		}
@@ -170,7 +170,7 @@ public class VoIPHelper {
 						final int account = voIPService.getAccount();
 						int count = 0;
 						for (int i = 0; i < voIPService.groupCall.participants.size(); ++i) {
-							final TLRPC.GroupCallParticipant participant = voIPService.groupCall.participants.valueAt(i);
+							final TLGen_GroupCallParticipant participant = voIPService.groupCall.participants.valueAt(i);
 							final long dialogId = DialogObject.getPeerDialogId(participant.peer);
 							if (dialogId != UserConfig.getInstance(account).getClientUserId()) {
 								count++;
@@ -190,7 +190,7 @@ public class VoIPHelper {
 					}
 					oldName = sb.toString();
 				} else if (callerId > 0) {
-					TLRPC.User callUser = voIPService.getUser();
+					TLGen_User callUser = voIPService.getUser();
 					oldName = ContactsController.formatName(callUser.first_name, callUser.last_name);
 					if (newId > 0) {
 						key2 = R.string.VoipOngoingAlert;
@@ -198,7 +198,7 @@ public class VoIPHelper {
 						key2 = R.string.VoipOngoingAlert2;
 					}
 				} else {
-					TLRPC.Chat callChat = voIPService.getChat();
+					TLGen_Chat callChat = voIPService.getChat();
 					oldName = callChat.title;
 					if (newId > 0) {
 						key2 = R.string.VoipOngoingChatAlert2;
@@ -242,14 +242,14 @@ public class VoIPHelper {
 		}
 	}
 
-	private static void doInitiateCall(TLRPC.User user, TLRPC.Chat chat, String hash, TLRPC.InputPeer peer, boolean hasFewPeers, boolean videoCall, boolean canVideoCall, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance, boolean checkJoiner, boolean checkAnonymous) {
+	private static void doInitiateCall(TLGen_User user, TLGen_Chat chat, String hash, TLGen_InputPeer peer, boolean hasFewPeers, boolean videoCall, boolean canVideoCall, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance, boolean checkJoiner, boolean checkAnonymous) {
 		doInitiateCall(user, chat, hash, peer, hasFewPeers, videoCall, canVideoCall, createCall, activity, fragment, accountInstance,checkJoiner, checkAnonymous, false);
 	}
 
-	public static void joinConference(Activity activity, int account, TLRPC.InputGroupCall inputGroupCall, boolean videoCall, TLRPC.GroupCall preloadedCall) {
+	public static void joinConference(Activity activity, int account, TLGen_InputGroupCall inputGroupCall, boolean videoCall, TLGen_GroupCall preloadedCall) {
 		joinConference(activity, account, inputGroupCall, videoCall, preloadedCall, null);
 	}
-	public static void joinConference(Activity activity, int account, TLRPC.InputGroupCall inputGroupCall, boolean videoCall, TLRPC.GroupCall preloadedCall, HashSet<Long> inviteUsers) {
+	public static void joinConference(Activity activity, int account, TLGen_InputGroupCall inputGroupCall, boolean videoCall, TLGen_GroupCall preloadedCall, HashSet<Long> inviteUsers) {
 		if (activity == null) {
 			return;
 		}
@@ -298,7 +298,7 @@ public class VoIPHelper {
 		}
 	}
 
-	private static void doInitiateCall(TLRPC.User user, TLRPC.Chat chat, String hash, TLRPC.InputPeer peer, boolean hasFewPeers, boolean videoCall, boolean canVideoCall, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance, boolean checkJoiner, boolean checkAnonymous, boolean isRtmpStream) {
+	private static void doInitiateCall(TLGen_User user, TLGen_Chat chat, String hash, TLGen_InputPeer peer, boolean hasFewPeers, boolean videoCall, boolean canVideoCall, boolean createCall, Activity activity, BaseFragment fragment, AccountInstance accountInstance, boolean checkJoiner, boolean checkAnonymous, boolean isRtmpStream) {
 		if (activity == null || user == null && chat == null) {
 			return;
 		}
@@ -306,10 +306,10 @@ public class VoIPHelper {
 			return;
 		}
 		if (checkJoiner && chat != null && !createCall) {
-			TLRPC.ChatFull chatFull = accountInstance.getMessagesController().getChatFull(chat.id);
+			TLGen_ChatFull chatFull = accountInstance.getMessagesController().getChatFull(chat.id);
 			if (chatFull != null && chatFull.groupcall_default_join_as != null) {
 				long did = MessageObject.getPeerId(chatFull.groupcall_default_join_as);
-				TLRPC.InputPeer	inputPeer = accountInstance.getMessagesController().getInputPeer(did);
+				TLGen_InputPeer	inputPeer = accountInstance.getMessagesController().getInputPeer(did);
 				JoinCallAlert.checkFewUsers(activity, -chat.id, accountInstance, param -> {
 					if (!param && hash != null) {
 						JoinCallByUrlAlert alert = new JoinCallByUrlAlert(activity, chat) {
@@ -348,7 +348,7 @@ public class VoIPHelper {
 			});
 			return;
 		}
-		if (checkAnonymous && !hasFewPeers && peer instanceof TLRPC.TL_inputPeerUser && ChatObject.shouldSendAnonymously(chat) && (!ChatObject.isChannel(chat) || chat.megagroup)) {
+		if (checkAnonymous && !hasFewPeers && peer instanceof TLGen_InputPeer_inputPeerUser && ChatObject.shouldSendAnonymously(chat) && (!ChatObject.isChannel(chat) || chat.megagroup)) {
 			new AlertDialog.Builder(activity)
 					.setTitle(ChatObject.isChannelOrGiga(chat) ? LocaleController.getString(R.string.VoipChannelVoiceChat) : LocaleController.getString(R.string.VoipGroupVoiceChat))
 					.setMessage(ChatObject.isChannelOrGiga(chat) ? LocaleController.getString(R.string.VoipChannelJoinAnonymouseAlert) : LocaleController.getString(R.string.VoipGroupJoinAnonymouseAlert))
@@ -358,19 +358,19 @@ public class VoIPHelper {
 			return;
 		}
 		if (chat != null && peer != null) {
-			TLRPC.ChatFull chatFull = accountInstance.getMessagesController().getChatFull(chat.id);
+			TLGen_ChatFull chatFull = accountInstance.getMessagesController().getChatFull(chat.id);
 			if (chatFull != null) {
-				if (peer instanceof TLRPC.TL_inputPeerUser) {
-					chatFull.groupcall_default_join_as = new TLRPC.TL_peerUser();
+				if (peer instanceof TLGen_InputPeer_inputPeerUser) {
+					chatFull.groupcall_default_join_as = new TLGen_Peer_peerUser();
 					chatFull.groupcall_default_join_as.user_id = peer.user_id;
-				} else if (peer instanceof TLRPC.TL_inputPeerChat) {
-					chatFull.groupcall_default_join_as = new TLRPC.TL_peerChat();
+				} else if (peer instanceof TLGen_InputPeer_inputPeerChat) {
+					chatFull.groupcall_default_join_as = new TLGen_Peer_peerChat();
 					chatFull.groupcall_default_join_as.chat_id = peer.chat_id;
-				} else if (peer instanceof TLRPC.TL_inputPeerChannel) {
-					chatFull.groupcall_default_join_as = new TLRPC.TL_peerChannel();
+				} else if (peer instanceof TLGen_InputPeer_inputPeerChannel) {
+					chatFull.groupcall_default_join_as = new TLGen_Peer_peerChannel();
 					chatFull.groupcall_default_join_as.channel_id = peer.channel_id;
 				}
-				if (chatFull instanceof TLRPC.TL_chatFull) {
+				if (chatFull instanceof TLGen_ChatFull_chatFull) {
 					chatFull.flags |= 32768;
 				} else {
 					chatFull.flags |= 67108864;
@@ -431,7 +431,7 @@ public class VoIPHelper {
 						if (onFinish != null)
 							onFinish.run();
 					})
-					.setTopAnimation(mergedRequest ? R.raw.permission_request_camera : R.raw.permission_request_microphone, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground));
+					.setTopAnimation(mergedRequest ? R.raw.permission_request_camera : R.raw.permission_request_microphone, AlertsCreator.PERMISSIONS_REQUEST_TOP_ICON_SIZE, false, Theme.getColor(Theme.key_dialogTopBackground)).setTopBackgroundColorKey(Theme.key_dialogTopBackground, null);
 
 			dlg.show();
 		}
@@ -445,8 +445,8 @@ public class VoIPHelper {
 		return logsDir;
 	}
 
-	public static boolean canRateCall(TLRPC.TL_messageActionPhoneCall call) {
-		if (!(call.reason instanceof TLRPC.TL_phoneCallDiscardReasonBusy) && !(call.reason instanceof TLRPC.TL_phoneCallDiscardReasonMissed)) {
+	public static boolean canRateCall(TLGen_MessageAction_messageActionPhoneCall call) {
+		if (!(call.reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonBusy) && !(call.reason instanceof TLGen_PhoneCallDiscardReason_phoneCallDiscardReasonMissed)) {
 			SharedPreferences prefs = MessagesController.getNotificationsSettings(UserConfig.selectedAccount); // always called from chat UI
 			Set<String> hashes = prefs.getStringSet("calls_access_hashes", (Set<String>) Collections.EMPTY_SET);
 			for (String hash : hashes) {
@@ -464,22 +464,22 @@ public class VoIPHelper {
 
 	public static void sendCallRating(final long callID, final long accessHash, final int account, int rating) {
 		final int currentAccount = UserConfig.selectedAccount;
-		final TL_phone.setCallRating req = new TL_phone.setCallRating();
+		final TLMethod_phone_setCallRating req = new TLMethod_phone_setCallRating();
 		req.rating = rating;
 		req.comment = "";
-		req.peer = new TLRPC.TL_inputPhoneCall();
+		req.peer = new TLGen_InputPhoneCall();
 		req.peer.access_hash = accessHash;
 		req.peer.id = callID;
 		req.user_initiative = false;
 		ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-			if (response instanceof TLRPC.TL_updates) {
-				TLRPC.TL_updates updates = (TLRPC.TL_updates) response;
+			if (response instanceof TLGen_Updates_updates) {
+				TLGen_Updates_updates updates = (TLGen_Updates_updates) response;
 				MessagesController.getInstance(currentAccount).processUpdates(updates, false);
 			}
 		});
 	}
 
-	public static void showRateAlert(Context context, TLRPC.TL_messageActionPhoneCall call) {
+	public static void showRateAlert(Context context, TLGen_MessageAction_messageActionPhoneCall call) {
 		SharedPreferences prefs = MessagesController.getNotificationsSettings(UserConfig.selectedAccount); // always called from chat UI
 		Set<String> hashes = prefs.getStringSet("calls_access_hashes", (Set<String>) Collections.EMPTY_SET);
 		for (String hash : hashes) {
@@ -508,7 +508,7 @@ public class VoIPHelper {
 
 		TextView text = new TextView(context);
 		text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-		text.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+		ThemeBind.textColor(text, Theme.key_dialogTextBlack);
 		text.setGravity(Gravity.CENTER);
 		text.setText(LocaleController.getString(R.string.VoipRateCallAlert));
 		alertView.addView(text);
@@ -573,10 +573,10 @@ public class VoIPHelper {
 		final EditTextBoldCursor commentBox = new EditTextBoldCursor(context);
 		commentBox.setHint(LocaleController.getString(R.string.VoipFeedbackCommentHint));
 		commentBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-		commentBox.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
-		commentBox.setHintTextColor(Theme.getColor(Theme.key_dialogTextHint));
+		ThemeBind.textColor(commentBox, Theme.key_dialogTextBlack);
+		ThemeBind.hintTextColor(commentBox, Theme.key_dialogTextHint);
 		commentBox.setBackground(null);
-		commentBox.setLineColors(Theme.getColor(Theme.key_dialogInputField), Theme.getColor(Theme.key_dialogInputFieldActivated), Theme.getColor(Theme.key_text_RedBold));
+		ThemeBind.lineColors(commentBox, Theme.key_dialogInputField, Theme.key_dialogInputFieldActivated, Theme.key_text_RedBold);
 		commentBox.setPadding(0, AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4));
 		commentBox.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
 		commentBox.setVisibility(View.GONE);
@@ -595,7 +595,7 @@ public class VoIPHelper {
 
 		final TextView logsText = new TextView(context);
 		logsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-		logsText.setTextColor(Theme.getColor(Theme.key_dialogTextGray3));
+		ThemeBind.textColor(logsText, Theme.key_dialogTextGray3);
 		logsText.setText(LocaleController.getString(R.string.CallReportLogsExplain));
 		logsText.setPadding(AndroidUtilities.dp(8), 0, AndroidUtilities.dp(8), 0);
 		logsText.setOnClickListener(checkClickListener);
@@ -646,7 +646,7 @@ public class VoIPHelper {
 			int rating = bar.getRating();
 			if (rating >= 4 || page[0] == 1) {
 				final int currentAccount = UserConfig.selectedAccount;
-				final TL_phone.setCallRating req = new TL_phone.setCallRating();
+				final TLMethod_phone_setCallRating req = new TLMethod_phone_setCallRating();
 				req.rating = bar.getRating();
 				ArrayList<String> problemTags = new ArrayList<>();
 				for (int i = 0; i < problemsWrap.getChildCount(); i++) {
@@ -663,18 +663,18 @@ public class VoIPHelper {
 				if (!problemTags.isEmpty() && !includeLogs[0]) {
 					req.comment += " " + TextUtils.join(" ", problemTags);
 				}
-				req.peer = new TLRPC.TL_inputPhoneCall();
+				req.peer = new TLGen_InputPhoneCall();
 				req.peer.access_hash = accessHash;
 				req.peer.id = callID;
 				req.user_initiative = userInitiative;
 				ConnectionsManager.getInstance(account).sendRequest(req, (response, error) -> {
-					if (response instanceof TLRPC.TL_updates) {
-						TLRPC.TL_updates updates = (TLRPC.TL_updates) response;
+					if (response instanceof TLGen_Updates_updates) {
+						TLGen_Updates_updates updates = (TLGen_Updates_updates) response;
 						MessagesController.getInstance(currentAccount).processUpdates(updates, false);
 					}
 					if (includeLogs[0] && log.exists() && req.rating < 4) {
 						AccountInstance accountInstance = AccountInstance.getInstance(UserConfig.selectedAccount);
-						SendMessagesHelper.prepareSendingDocument(accountInstance, log.getAbsolutePath(), log.getAbsolutePath(), null, TextUtils.join(" ", problemTags), "text/plain", VOIP_SUPPORT_ID, null, null, null, null, null, true, 0, null, null, 0, false);
+						SendMessagesHelper.prepareSendingDocument(accountInstance, log.getAbsolutePath(), log.getAbsolutePath(), null, TextUtils.join(" ", problemTags), "text/plain", VOIP_SUPPORT_ID, null, null, null, null, null, true, 0, null, null, false);
 						Toast.makeText(context, LocaleController.getString(R.string.CallReportSent), Toast.LENGTH_LONG).show();
 					}
 				});
@@ -719,7 +719,7 @@ public class VoIPHelper {
 		TextView warning = new TextView(context);
 		warning.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
 		warning.setText("Please only change these settings if you know exactly what they do.");
-		warning.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+		ThemeBind.textColor(warning, Theme.key_dialogTextBlack);
 		ll.addView(warning, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 16, 8, 16, 8));
 
 		final TextCheckCell tcpCell = new TextCheckCell(context);
@@ -817,7 +817,7 @@ public class VoIPHelper {
 		}
 	}
 
-    public static void showGroupCallAlert(BaseFragment fragment, TLRPC.Chat currentChat, TLRPC.InputPeer peer, boolean recreate, AccountInstance accountInstance) {
+    public static void showGroupCallAlert(BaseFragment fragment, TLGen_Chat currentChat, TLGen_InputPeer peer, boolean recreate, AccountInstance accountInstance) {
 		if (fragment == null || fragment.getParentActivity() == null) {
 			return;
 		}

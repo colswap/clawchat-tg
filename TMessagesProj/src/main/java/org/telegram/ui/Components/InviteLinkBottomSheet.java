@@ -38,6 +38,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.BillingController;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.Emoji;
@@ -52,11 +53,12 @@ import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
-import org.telegram.tgnet.tl.TL_stars;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.AvatarSpan;
 import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.HeaderCell;
@@ -80,9 +82,9 @@ import java.util.Locale;
 
 public class InviteLinkBottomSheet extends BottomSheet {
 
-    TLRPC.TL_chatInviteExported invite;
-    HashMap<Long, TLRPC.User> users;
-    TLRPC.ChatFull info;
+    TLGen_ExportedChatInvite invite;
+    HashMap<Long, TLGen_User> users;
+    TLGen_ChatFull info;
 
     int revenueHeaderRow;
     int revenueRow;
@@ -125,9 +127,9 @@ public class InviteLinkBottomSheet extends BottomSheet {
     private boolean permanent;
     private boolean titleVisible;
 
-    ArrayList<TLRPC.TL_chatInviteImporter> joinedUsers = new ArrayList<>();
-    ArrayList<TLRPC.TL_chatInviteImporter> expiredUsers = new ArrayList<>();
-    ArrayList<TLRPC.TL_chatInviteImporter> requestedUsers = new ArrayList<>();
+    ArrayList<TLGen_ChatInviteImporter> joinedUsers = new ArrayList<>();
+    ArrayList<TLGen_ChatInviteImporter> expiredUsers = new ArrayList<>();
+    ArrayList<TLGen_ChatInviteImporter> requestedUsers = new ArrayList<>();
 
     private long chatId;
     private boolean isChannel;
@@ -138,7 +140,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
     private boolean canEdit = true;
     public boolean isNeedReopen = false;
 
-    public InviteLinkBottomSheet(Context context, TLRPC.TL_chatInviteExported invite, TLRPC.ChatFull info, HashMap<Long, TLRPC.User> users, BaseFragment fragment, long chatId, boolean permanent, boolean isChannel) {
+    public InviteLinkBottomSheet(Context context, TLGen_ExportedChatInvite invite, TLGen_ChatFull info, HashMap<Long, TLGen_User> users, BaseFragment fragment, long chatId, boolean permanent, boolean isChannel) {
         super(context, false);
         this.invite = invite;
         this.users = users;
@@ -148,7 +150,8 @@ public class InviteLinkBottomSheet extends BottomSheet {
         this.permanent = permanent;
         this.isChannel = isChannel;
         setBackgroundColor(getThemedColor(Theme.key_windowBackgroundGray));
-        fixNavigationBar(getThemedColor(Theme.key_windowBackgroundGray));
+        fixNavigationBarKey(Theme.key_windowBackgroundGray);
+        fixedNavBarColor = navBarColor;
         behindKeyboardColorKey = -1;
 
         if (this.users == null) {
@@ -324,7 +327,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
             boolean isRequestedUserRow = position >= requestedStartRow && position < requestedEndRow;
             if ((position == creatorRow || isJoinedUserRow || isRequestedUserRow) && users != null) {
                 long userId = invite.admin_id;
-                TLRPC.TL_chatInviteImporter importer = null;
+                TLGen_ChatInviteImporter importer = null;
                 if (isJoinedUserRow) {
                     importer = joinedUsers.get(position - joinedStartRow);
                     userId = importer.user_id;
@@ -335,7 +338,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                     importer = requestedUsers.get(position - requestedStartRow);
                     userId = importer.user_id;
                 }
-                TLRPC.User user = users.get(userId);
+                TLGen_User user = users.get(userId);
                 if (user != null) {
                     MessagesController.getInstance(UserConfig.selectedAccount).putUser(user, false);
                     if (isJoinedUserRow && invite.subscription_pricing != null) {
@@ -351,8 +354,8 @@ public class InviteLinkBottomSheet extends BottomSheet {
                         if (part == null) {
                             AlertDialog progressDialog = new AlertDialog(context, AlertDialog.ALERT_TYPE_SPINNER);
                             progressDialog.showDelayed(120);
-                            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
-                            final TLRPC.TL_chatInviteImporter finalImporter = importer;
+                            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(chatId);
+                            final TLGen_ChatInviteImporter finalImporter = importer;
                             MessagesController.getInstance(currentAccount).getChannelParticipant(chat, user, participant -> AndroidUtilities.runOnUIThread(() -> {
                                 progressDialog.dismissUnless(400);
 //                                if (participant != null) {
@@ -426,6 +429,49 @@ public class InviteLinkBottomSheet extends BottomSheet {
         updateColors();
     }
 
+    private int fixedNavBarColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            final int color = getThemedColor(Theme.key_windowBackgroundGray);
+            if (shadowDrawable != null) {
+                setBackgroundColor(color);
+            }
+            if (navBarColorKey < 0 && navBarColor == fixedNavBarColor && color != navBarColor) {
+                fixedNavBarColor = navBarColor = color;
+                setOverlayNavBarColor(color);
+            }
+            applyThemeColors();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    // theme switch part of updateColors(): views not covered by bindings / Theme.Colorable cells (no cell rebinding)
+    private void applyThemeColors() {
+        try {
+            if (titleTextView != null) {
+                titleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+                titleTextView.setLinkTextColor(Theme.getColor(Theme.key_dialogTextLink));
+                titleTextView.setHighlightColor(Theme.getColor(Theme.key_dialogLinkSelection));
+                if (!titleVisible) {
+                    titleTextView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                }
+            }
+            if (listView != null) {
+                listView.setGlowColor(Theme.getColor(Theme.key_dialogScrollGlow));
+            }
+            if (shadow != null) {
+                shadow.setBackgroundColor(Theme.getColor(Theme.key_dialogShadowLine));
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+
     public void updateColors() {
         if (titleTextView != null) {
             titleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
@@ -471,21 +517,21 @@ public class InviteLinkBottomSheet extends BottomSheet {
         } else if (view instanceof LinkActionView) {
             ((LinkActionView) view).updateColors();
         } else if (view instanceof TextInfoPrivacyCell) {
-            ((TextInfoPrivacyCell) view).setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4));
+            ThemeBind.textColor(((TextInfoPrivacyCell) view).getTextView(), Theme.key_windowBackgroundWhiteGrayText4);
         } else if (view instanceof UserCell) {
             ((UserCell) view).update(0);
         }
     }
 
     private void loadCreator() {
-        TLRPC.TL_users_getUsers req = new TLRPC.TL_users_getUsers();
+        TLMethod_users_getUsers req = new TLMethod_users_getUsers();
         req.id.add(MessagesController.getInstance(UserConfig.selectedAccount).getInputUser(invite.admin_id));
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
             AndroidUtilities.runOnUIThread(() -> {
                 if (response instanceof Vector) {
-                    Vector<TLRPC.User> vector = (Vector<TLRPC.User>) response;
+                    Vector<TLGen_User> vector = (Vector<TLGen_User>) response;
                     if (vector.objects.isEmpty()) return;
-                    TLRPC.User user = vector.objects.get(0);
+                    TLGen_User user = vector.objects.get(0);
                     users.put(invite.admin_id, user);
                     adapter.notifyDataSetChanged();
                 }
@@ -533,7 +579,6 @@ public class InviteLinkBottomSheet extends BottomSheet {
         creatorRow = rowCount++;
 //        emptyView = rowCount++;
 
-        boolean needUsers = invite.usage > 0 || invite.usage_limit > 0 || invite.requested > 0 || invite.subscription_expired > 0;
         boolean needLoadUsers = invite.usage > joinedUsers.size() || invite.subscription_expired > expiredUsers.size() || invite.request_needed && invite.requested > requestedUsers.size();
         boolean usersLoaded = false;
         if (!joinedUsers.isEmpty()) {
@@ -563,7 +608,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
 //            emptyView3 = rowCount++;
             usersLoaded = true;
         }
-        if (needUsers || needLoadUsers) {
+        if (needLoadUsers) {
             if (!usersLoaded) {
                 dividerRow = rowCount++;
                 loadingRow = rowCount++;
@@ -621,6 +666,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                     break;
                 case 2:
                     view = new ShadowSectionCell(context, 12, Theme.getColor(Theme.key_windowBackgroundGray));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray);
                     break;
                 case 3:
                     LinkActionView linkActionView = new LinkActionView(context, fragment, InviteLinkBottomSheet.this, chatId, false, isChannel) {
@@ -638,16 +684,16 @@ public class InviteLinkBottomSheet extends BottomSheet {
                             if (fragment instanceof ManageLinksActivity) {
                                 ((ManageLinksActivity) fragment).revokeLink(invite);
                             } else {
-                                TLRPC.TL_messages_editExportedChatInvite req = new TLRPC.TL_messages_editExportedChatInvite();
+                                TLMethod_messages_editExportedChatInvite req = new TLMethod_messages_editExportedChatInvite();
                                 req.link = invite.link;
                                 req.revoked = true;
                                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(-chatId);
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
                                     if (error == null) {
-                                        if (response instanceof TLRPC.TL_messages_exportedChatInviteReplaced) {
-                                            TLRPC.TL_messages_exportedChatInviteReplaced replaced = (TLRPC.TL_messages_exportedChatInviteReplaced) response;
+                                        if (response instanceof TLGen_messages_ExportedChatInvite_exportedChatInviteReplaced) {
+                                            TLGen_messages_ExportedChatInvite_exportedChatInviteReplaced replaced = (TLGen_messages_ExportedChatInvite_exportedChatInviteReplaced) response;
                                             if (info != null) {
-                                                info.exported_invite = (TLRPC.TL_chatInviteExported) replaced.new_invite;
+                                                info.exported_invite = replaced.new_invite;
                                             }
                                             if (inviteDelegate != null) {
                                                 inviteDelegate.permanentLinkReplaced(invite, info.exported_invite);
@@ -684,19 +730,19 @@ public class InviteLinkBottomSheet extends BottomSheet {
                                     }
 
                                     @Override
-                                    public void onLinkEdited(TLRPC.TL_chatInviteExported inviteToEdit, TLObject response) {
+                                    public void onLinkEdited(TLGen_ExportedChatInvite inviteToEdit, TLObject response) {
                                         if (inviteDelegate != null) {
                                             inviteDelegate.onLinkEdited(inviteToEdit);
                                         }
                                     }
 
                                     @Override
-                                    public void onLinkRemoved(TLRPC.TL_chatInviteExported inviteFinal) {
+                                    public void onLinkRemoved(TLGen_ExportedChatInvite inviteFinal) {
 
                                     }
 
                                     @Override
-                                    public void revokeLink(TLRPC.TL_chatInviteExported inviteFinal) {
+                                    public void revokeLink(TLGen_ExportedChatInvite inviteFinal) {
 
                                     }
                                 });
@@ -710,7 +756,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                             if (fragment instanceof ManageLinksActivity) {
                                 ((ManageLinksActivity) fragment).deleteLink(invite);
                             } else {
-                                TLRPC.TL_messages_deleteExportedChatInvite req = new TLRPC.TL_messages_deleteExportedChatInvite();
+                                TLMethod_messages_deleteExportedChatInvite req = new TLMethod_messages_deleteExportedChatInvite();
                                 req.link = invite.link;
                                 req.peer = MessagesController.getInstance(currentAccount).getInputPeer(-chatId);
                                 ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -791,18 +837,18 @@ public class InviteLinkBottomSheet extends BottomSheet {
                     break;
                 case 1:
                     RevenueUserCell userCell = (RevenueUserCell) holder.itemView;
-                    TLRPC.User user;
+                    TLGen_User user;
                     String role = null;
                     String status = null;
                     final boolean isAdmin, isOwner, canEditAdmin;
                     TLRPC.ChatParticipant part = null;
-                    TLRPC.TL_chatInviteImporter invitedUser = null;
+                    TLGen_ChatInviteImporter invitedUser = null;
                     long userId;
                     if (position == creatorRow) {
                         userId = invite.admin_id;
                     } else {
                         int startRow = joinedStartRow;
-                        List<TLRPC.TL_chatInviteImporter> usersList = joinedUsers;
+                        List<TLGen_ChatInviteImporter> usersList = joinedUsers;
                         if (expiredStartRow != -1 && position >= expiredStartRow) {
                             startRow = expiredStartRow;
                             usersList = expiredUsers;
@@ -869,7 +915,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                         isAdmin = isOwner = canEditAdmin = false;
                     }
                     final String finalRole = role;
-                    final TLRPC.User finalUser = user;
+                    final TLGen_User finalUser = user;
                     final boolean showAddTag = UserObject.isUserSelf(user) && ChatObject.canManageMyTag(MessagesController.getInstance(currentAccount).getChat(chatId));
                     userCell.setAdminRole(role, isAdmin, isOwner, showAddTag, v -> {
                         TagEditCell.showInfoSheet(getContext(), currentAccount, -chatId, finalUser, finalRole, isAdmin, isOwner, canEditAdmin, resourcesProvider);
@@ -892,7 +938,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                     TimerPrivacyCell privacyCell = (TimerPrivacyCell) holder.itemView;
                     privacyCell.cancelTimer();
                     privacyCell.timer = false;
-                    privacyCell.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4));
+                    ThemeBind.textColor(privacyCell.getTextView(), Theme.key_windowBackgroundWhiteGrayText4);
                     privacyCell.setFixedSize(0);
                     if (invite.revoked) {
                         privacyCell.setText(LocaleController.getString(R.string.LinkIsNoActive));
@@ -901,7 +947,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
                             privacyCell.setText(LocaleController.getString(R.string.LinkIsExpiredLimitReached));
                         } else {
                             privacyCell.setText(LocaleController.getString(R.string.LinkIsExpired));
-                            privacyCell.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+                            ThemeBind.textColor(privacyCell.getTextView(), Theme.key_text_RedRegular);
                         }
                     } else if (invite.expire_date > 0) {
                         long currentTime = System.currentTimeMillis() + timeDif * 1000L;
@@ -1053,17 +1099,16 @@ public class InviteLinkBottomSheet extends BottomSheet {
             return;
         }
 
-        final List<TLRPC.TL_chatInviteImporter> importersList = loadRequestedUsers ? requestedUsers : loadExpiredUsers ? expiredUsers : joinedUsers;
-        TLRPC.TL_messages_getChatInviteImporters req = new TLRPC.TL_messages_getChatInviteImporters();
-        req.flags |= 2;
+        final List<TLGen_ChatInviteImporter> importersList = loadRequestedUsers ? requestedUsers : loadExpiredUsers ? expiredUsers : joinedUsers;
+        TLMethod_messages_getChatInviteImporters req = new TLMethod_messages_getChatInviteImporters();
         req.link = invite.link;
         req.peer = MessagesController.getInstance(UserConfig.selectedAccount).getInputPeer(-chatId);
         req.requested = loadRequestedUsers;
         req.subscription_expired = loadExpiredUsers;
         if (importersList.isEmpty()) {
-            req.offset_user = new TLRPC.TL_inputUserEmpty();
+            req.offset_user = new TLGen_InputUser_inputUserEmpty();
         } else {
-            TLRPC.TL_chatInviteImporter invitedUser = importersList.get(importersList.size() - 1);
+            TLGen_ChatInviteImporter invitedUser = importersList.get(importersList.size() - 1);
             req.offset_user = MessagesController.getInstance(currentAccount).getInputUser(users.get(invitedUser.user_id));
             req.offset_date = invitedUser.date;
         }
@@ -1072,10 +1117,10 @@ public class InviteLinkBottomSheet extends BottomSheet {
         ConnectionsManager.getInstance(UserConfig.selectedAccount).sendRequest(req, (response, error) -> {
             AndroidUtilities.runOnUIThread(() -> {
                 if (error == null) {
-                    TLRPC.TL_messages_chatInviteImporters inviteImporters = (TLRPC.TL_messages_chatInviteImporters) response;
+                    TLGen_messages_ChatInviteImporters inviteImporters = (TLGen_messages_ChatInviteImporters) response;
                     importersList.addAll(inviteImporters.importers);
                     for (int i = 0; i < inviteImporters.users.size(); i++) {
-                        TLRPC.User user = inviteImporters.users.get(i);
+                        TLGen_User user = inviteImporters.users.get(i);
                         users.put(user.id, user);
                     }
                     hasMore = loadRequestedUsers
@@ -1146,7 +1191,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
             super(context);
             textView = new TextView(context);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText);
             textView.setGravity(Gravity.CENTER_HORIZONTAL);
             addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL, 60, 0, 60, 0));
         }
@@ -1162,10 +1207,10 @@ public class InviteLinkBottomSheet extends BottomSheet {
     }
 
     public interface InviteDelegate {
-        void permanentLinkReplaced(TLRPC.TL_chatInviteExported oldLink, TLRPC.TL_chatInviteExported newLink);
-        void linkRevoked(TLRPC.TL_chatInviteExported invite);
-        void onLinkDeleted(TLRPC.TL_chatInviteExported invite);
-        void onLinkEdited(TLRPC.TL_chatInviteExported invite);
+        void permanentLinkReplaced(TLGen_ExportedChatInvite oldLink, TLGen_ExportedChatInvite newLink);
+        void linkRevoked(TLGen_ExportedChatInvite invite);
+        void onLinkDeleted(TLGen_ExportedChatInvite invite);
+        void onLinkEdited(TLGen_ExportedChatInvite invite);
     }
 
     private class RevenueUserCell extends UserCell {
@@ -1181,20 +1226,20 @@ public class InviteLinkBottomSheet extends BottomSheet {
             layout.setOrientation(LinearLayout.VERTICAL);
 
             priceView = new TextView(context);
-            priceView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(priceView, Theme.key_windowBackgroundWhiteBlackText);
             priceView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             priceView.setTypeface(AndroidUtilities.bold());
             layout.addView(priceView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT));
 
             periodView = new TextView(context);
-            periodView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+            ThemeBind.textColor(periodView, Theme.key_windowBackgroundWhiteGrayText2);
             periodView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
             layout.addView(periodView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.RIGHT, 0, 1, 0, 0));
 
             addView(layout, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_VERTICAL | (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT), 18, 0, 18, 0));
         }
 
-        public void setRevenue(TL_stars.TL_starsSubscriptionPricing pricing, int joined_date) {
+        public void setRevenue(TLGen_StarsSubscriptionPricing pricing, int joined_date) {
             if (pricing == null) {
                 priceView.setText(null);
                 periodView.setText(null);
@@ -1214,7 +1259,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
 
     }
 
-    private class RevenueCell extends FrameLayout {
+    private class RevenueCell extends FrameLayout implements Theme.Colorable {
 
         public final ImageView imageView;
         public final TextView titleView;
@@ -1233,12 +1278,12 @@ public class InviteLinkBottomSheet extends BottomSheet {
             titleView = new TextView(context);
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             titleView.setTypeface(AndroidUtilities.bold());
-            titleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(titleView, Theme.key_windowBackgroundWhiteBlackText);
             addView(titleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 72, 9, 0, 0));
 
             subtitleView = new TextView(context);
             subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-            subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+            ThemeBind.textColor(subtitleView, Theme.key_windowBackgroundWhiteGrayText);
             addView(subtitleView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP, 72, 32, 0, 0));
         }
 
@@ -1250,26 +1295,42 @@ public class InviteLinkBottomSheet extends BottomSheet {
             );
         }
 
-        public void set(TL_stars.TL_starsSubscriptionPricing pricing, int count) {
+        public void set(TLGen_StarsSubscriptionPricing pricing, int count) {
             if (pricing == null) return;
             if (pricing.period == StarsController.PERIOD_MONTHLY) {
                 titleView.setText(StarsIntroActivity.replaceStarsWithPlain(LocaleController.formatString(R.string.LinkRevenuePrice, pricing.amount) + (count > 0 ? " x " + count : ""), .8f));
-                subtitleView.setText(count == 0 ? getString(R.string.NoOneSubscribed) : LocaleController.formatString(R.string.LinkRevenuePriceInfo, BillingController.getInstance().formatCurrency((long) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).starsUsdWithdrawRate1000 * count), "USD")));
+                subtitleView.setText(count == 0 ? getString(R.string.NoOneSubscribed) : LocaleController.formatString(R.string.LinkRevenuePriceInfo, BillingController.getInstance().formatCurrency((long) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).config.starsUsdWithdrawRate1000.get() * count), "USD")));
             } else {
                 final String period = pricing.period == StarsController.PERIOD_5MINUTES ? "5min" : "min";
                 titleView.setText(StarsIntroActivity.replaceStarsWithPlain(String.format(Locale.US, "⭐%1$d/%2$s", pricing.amount, period) + (count > 0 ? " x " + count : ""), .8f));
-                subtitleView.setText(count == 0 ? getString(R.string.NoOneSubscribed) : String.format(Locale.US, "you get approximately %1$s %2$s", BillingController.getInstance().formatCurrency((long) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).starsUsdWithdrawRate1000 * count), "USD"), "for " + period));
+                subtitleView.setText(count == 0 ? getString(R.string.NoOneSubscribed) : String.format(Locale.US, "you get approximately %1$s %2$s", BillingController.getInstance().formatCurrency((long) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).config.starsUsdWithdrawRate1000.get() * count), "USD"), "for " + period));
             }
         }
 
-    }
+    
+        private int lastImageColor1, lastImageColor2;
+
+        @Override
+        public void updateColors() {
+            final int c1 = Theme.getColor(Theme.key_avatar_backgroundGreen);
+            final int c2 = Theme.getColor(Theme.key_avatar_background2Green);
+            if (imageView == null || (c1 == lastImageColor1 && c2 == lastImageColor2)) {
+                return;
+            }
+            lastImageColor1 = c1;
+            lastImageColor2 = c2;
+            // gradient circle: cannot be recolored in place, recreated only when its colors changed
+            imageView.setBackground(Theme.createCircleDrawable(46, c1, c2));
+            invalidate();
+        }
+}
 
     public static BottomSheet showSubscriptionSheet(
         Context context,
         int currentAccount,
         long dialogId,
-        TL_stars.TL_starsSubscriptionPricing pricing,
-        TLRPC.TL_chatInviteImporter importer,
+        TLGen_StarsSubscriptionPricing pricing,
+        TLGen_ChatInviteImporter importer,
         TLRPC.ChannelParticipant participant,
         Theme.ResourcesProvider resourcesProvider
     ) {
@@ -1289,11 +1350,11 @@ public class InviteLinkBottomSheet extends BottomSheet {
         imageView.setRoundRadius(dp(50));
         AvatarDrawable avatarDrawable = new AvatarDrawable();
         if (dialogId >= 0) {
-            TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
+            TLGen_User user = MessagesController.getInstance(currentAccount).getUser(dialogId);
             avatarDrawable.setInfo(user);
             imageView.setForUserOrChat(user, avatarDrawable);
         } else {
-            TLRPC.Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
+            TLGen_Chat chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
             avatarDrawable.setInfo(chat);
             imageView.setForUserOrChat(chat, avatarDrawable);
         }
@@ -1305,6 +1366,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
 
         ImageView starBgView = new ImageView(context);
         starBgView.setImageDrawable(starBg);
+        ThemeBind.drawableColorFilter(starBgView, starBg, Theme.key_dialogBackground, resourcesProvider, PorterDuff.Mode.SRC_IN);
         topView.addView(starBgView, LayoutHelper.createFrame(28, 28, Gravity.CENTER));
         starBgView.setTranslationX(dp(34));
         starBgView.setTranslationY(dp(35));
@@ -1318,7 +1380,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
         starFgView.setTranslationY(dp(35));
 
         TextView textView = new TextView(context);
-        textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+        ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         textView.setTypeface(AndroidUtilities.bold());
         textView.setGravity(Gravity.CENTER);
@@ -1328,7 +1390,7 @@ public class InviteLinkBottomSheet extends BottomSheet {
         textView = new TextView(context);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         textView.setGravity(Gravity.CENTER);
-        textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4, resourcesProvider));
+        ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText4, resourcesProvider);
         if (pricing.period == StarsController.PERIOD_MONTHLY) {
             textView.setText(StarsIntroActivity.replaceStarsWithPlain(formatString(R.string.StarsSubscriptionPrice, pricing.amount), .8f));
         } else {
@@ -1340,12 +1402,12 @@ public class InviteLinkBottomSheet extends BottomSheet {
         textView = new TextView(context);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         textView.setGravity(Gravity.CENTER);
-        textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4, resourcesProvider));
+        ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText4, resourcesProvider);
         if (pricing.period == StarsController.PERIOD_MONTHLY) {
-            textView.setText(formatString(R.string.StarsParticipantSubscriptionApproxMonth, BillingController.getInstance().formatCurrency((int) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).starsUsdWithdrawRate1000), "USD")));
+            textView.setText(formatString(R.string.StarsParticipantSubscriptionApproxMonth, BillingController.getInstance().formatCurrency((int) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).config.starsUsdWithdrawRate1000.get()), "USD")));
         } else {
             final String period = pricing.period == StarsController.PERIOD_5MINUTES ? "5min" : "min";
-            textView.setText(String.format(Locale.US, "appx. %1$s per %2$s", BillingController.getInstance().formatCurrency((int) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).starsUsdWithdrawRate1000), "USD"), period));
+            textView.setText(String.format(Locale.US, "appx. %1$s per %2$s", BillingController.getInstance().formatCurrency((int) (pricing.amount / 1000.0 * MessagesController.getInstance(currentAccount).config.starsUsdWithdrawRate1000.get()), "USD"), period));
         }
         linearLayout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 20, 0, 20, 4));
 
@@ -1353,15 +1415,15 @@ public class InviteLinkBottomSheet extends BottomSheet {
         textView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
         textView.setPadding(dp(12.66f), dp(9.33f), dp(12.66f), dp(9.33f));
         textView.setEllipsize(TextUtils.TruncateAt.END);
-        textView.setTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
-        textView.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
+        ThemeBind.textColor(textView, Theme.key_chat_messageLinkIn, resourcesProvider);
+        ThemeBind.linkTextColor(textView, Theme.key_chat_messageLinkIn, resourcesProvider);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         textView.setSingleLine(true);
         ((LinkSpanDrawable.LinksTextView) textView).setDisablePaddingsOffsetY(true);
         AvatarSpan avatarSpan = new AvatarSpan(textView, currentAccount, 24);
         CharSequence username;
         boolean deleted = false;
-        TLRPC.User user = MessagesController.getInstance(currentAccount).getUser(importer.user_id);
+        TLGen_User user = MessagesController.getInstance(currentAccount).getUser(importer.user_id);
         deleted = user == null;
         username = UserObject.getUserName(user);
         avatarSpan.setUser(user);
@@ -1401,8 +1463,8 @@ public class InviteLinkBottomSheet extends BottomSheet {
         linearLayout.addView(tableView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 17, 0, 0));
 
         textView = new LinkSpanDrawable.LinksTextView(context, resourcesProvider);
-        textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider));
-        textView.setLinkTextColor(Theme.getColor(Theme.key_chat_messageLinkIn, resourcesProvider));
+        ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText2, resourcesProvider);
+        ThemeBind.linkTextColor(textView, Theme.key_chat_messageLinkIn, resourcesProvider);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         textView.setText(AndroidUtilities.replaceSingleTag(getString(R.string.StarsTransactionTOS), () -> {
             Browser.openUrl(context, getString(R.string.StarsTOSLink));

@@ -86,21 +86,24 @@ import org.telegram.messenger.VideoEditedInfo;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stars;
-import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarPopupWindow;
 import org.telegram.ui.ActionBar.AdjustPanLayoutHelper;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ServiceBackground;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.BubbleActivity;
-import org.telegram.ui.Cells.ChatActionCell;
+import org.telegram.ui.Cells.Messages.ChatUniqueGiftActionCell;
 import org.telegram.ui.Cells.ChatMessageCell;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.AnimatedFileDrawable;
 import org.telegram.ui.Components.BlurringShader;
+import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ButtonBounce;
 import org.telegram.ui.Components.ChatActivityEnterViewAnimatedIconView;
@@ -118,6 +121,8 @@ import org.telegram.ui.Components.Paint.PhotoFace;
 import org.telegram.ui.Components.Paint.RenderView;
 import org.telegram.ui.Components.Paint.Swatch;
 import org.telegram.ui.Components.Paint.UndoStore;
+import org.telegram.ui.Components.Paint.Views.CaptionsView;
+import org.telegram.ui.Dictation.DictationAsr;
 import org.telegram.ui.Components.Paint.Views.EditTextOutline;
 import org.telegram.ui.Components.Paint.Views.EntitiesContainerView;
 import org.telegram.ui.Components.Paint.Views.EntityView;
@@ -157,6 +162,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.HashSet;
 
 public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPaintView, PaintToolsView.Delegate, EntityView.EntityViewDelegate, PaintTextOptionsView.Delegate, SizeNotifierFrameLayout.SizeNotifierFrameLayoutDelegate, StoryRecorder.Touchable {
     private PaintCancelView cancelButton;
@@ -316,6 +322,17 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         this.previewView = previewView;
 
         this.currentAccount = currentAccount;
+        if (isVideo && !isBot && entry != null && entry.file != null && !entry.isCollage()) {
+            captionsEntry = entry;
+            captions = CaptionsController.create(currentAccount, entry.file, captionsHost);
+            if (captions != null) {
+                captions.setOnAvailable(() -> {
+                    if (emojiPopup != null) {
+                        emojiPopup.updateWidgets();
+                    }
+                });
+            }
+        }
         this.resourcesProvider = new Theme.ResourcesProvider() {
             @Override
             public int getColor(int key) {
@@ -373,6 +390,16 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             @Override
             public Paint getPaint(String paintKey) {
                 return resourcesProvider.getPaint(paintKey);
+            }
+
+            @Override
+            public ServiceBackground getServiceBackground() {
+                return resourcesProvider.getServiceBackground();
+            }
+
+            @Override
+            public boolean isDark() {
+                return true;
             }
 
             private ColorFilter animatedEmojiColorFilter;
@@ -634,7 +661,41 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         };
 //        addView(selectionContainerView);
 
-        topLayout = new FrameLayout(context);
+        topLayout = new FrameLayout(context) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                final int available = getMeasuredWidth() - getPaddingLeft() - getPaddingRight() - dp(12 + 32 + 8) - undoAllButton.getMeasuredWidth() - dp(4 + 8);
+                final int full = dp(8 + 24 + 8 + 8) + (int) Math.ceil(zoomOutText.getPaint().measureText(zoomOutText.getText().toString()));
+                final MarginLayoutParams lp = (MarginLayoutParams) zoomOutButton.getLayoutParams();
+                final int topMargin = full <= available ? 0 : dp(32 + 8);
+                if (lp.topMargin != topMargin) {
+                    lp.topMargin = topMargin;
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                }
+            }
+
+            @Override
+            protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                super.onLayout(changed, left, top, right, bottom);
+                if (((MarginLayoutParams) zoomOutButton.getLayoutParams()).topMargin != 0) {
+                    return;
+                }
+                final int minLeft = getPaddingLeft() + dp(12 + 32 + 8);
+                final int maxRight = getWidth() - getPaddingRight() - dp(4 + 8) - undoAllButton.getMeasuredWidth();
+                final int w = zoomOutButton.getMeasuredWidth();
+                int l = zoomOutButton.getLeft();
+                if (l + w > maxRight) {
+                    l = maxRight - w;
+                }
+                if (l < minLeft) {
+                    l = minLeft;
+                }
+                if (l != zoomOutButton.getLeft()) {
+                    zoomOutButton.layout(l, zoomOutButton.getTop(), l + w, zoomOutButton.getBottom());
+                }
+            }
+        };
         topLayout.setPadding(dp(4), dp(12), dp(4), dp(12));
         topLayout.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int [] {0x40000000, 0x00000000} ));
         addView(topLayout, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP));
@@ -673,7 +734,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         zoomOutButton.setOnClickListener(e -> {
             PhotoViewer.getInstance().zoomOut();
         });
-        topLayout.addView(zoomOutButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 32, Gravity.CENTER));
+        topLayout.addView(zoomOutButton, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 32, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
 
         undoAllButton = new TextView(context);
         undoAllButton.setBackground(Theme.createSelectorDrawable(0x30ffffff, Theme.RIPPLE_MASK_ROUNDRECT_6DP));
@@ -1192,7 +1253,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         animator.start();
     }
 
-    private LocationView createLocationSticker(TLRPC.MessageMedia location, TL_stories.MediaArea mediaArea, boolean select) {
+    private LocationView createLocationSticker(TLRPC.MessageMedia location, TLGen_MediaArea mediaArea, boolean select) {
         onTextAdd();
 
         forceChanges = true;
@@ -1262,7 +1323,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         return view;
     }
 
-    private LinkView createLinkSticker(LinkPreview.WebPagePreview link, TL_stories.MediaArea mediaArea, boolean select) {
+    private LinkView createLinkSticker(LinkPreview.WebPagePreview link, TLGen_MediaArea mediaArea, boolean select) {
         onTextAdd();
 
         forceChanges = true;
@@ -1293,6 +1354,131 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         if (select) {
             registerRemovalUndo(view);
             selectEntity(view, false);
+        }
+        return view;
+    }
+
+    private static final int PAUSE_REASON_CAPTION_EDIT = -8713;
+
+    // the video's captions (CaptionsController): this editor makes their entity and gives the video
+    private boolean applyingBrushSwatch;
+    private CaptionsController captions;
+    private StoryEntry captionsEntry;
+    private final CaptionsController.Host captionsHost = new CaptionsController.Host() {
+        @Override
+        public FrameLayout getEditorView() {
+            return PaintView.this;
+        }
+
+        @Override
+        public FrameLayout getBulletinContainer() {
+            return parent;
+        }
+
+        @Override
+        public Theme.ResourcesProvider getResourcesProvider() {
+            return resourcesProvider;
+        }
+
+        @Override
+        public CaptionsView createCaptionsView() {
+            forceChanges = true;
+            return createCaptions();
+        }
+
+        @Override
+        public CaptionsView findCaptionsView() {
+            for (int i = 0; i < entitiesView.getChildCount(); ++i) {
+                if (entitiesView.getChildAt(i) instanceof CaptionsView) {
+                    return (CaptionsView) entitiesView.getChildAt(i);
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public void removeEntity(EntityView view) {
+            PaintView.this.removeEntity(view);
+        }
+
+        @Override
+        public void appearAnimation(View view) {
+            PaintView.this.appearAnimation(view);
+        }
+
+        @Override
+        public long getVideoPosition() {
+            return previewView != null ? previewView.getCurrentPosition() : 0;
+        }
+
+        @Override
+        public void seekVideo(long ms) {
+            if (previewView != null && previewView.isSeekable()) {
+                previewView.seekTo(ms, false);
+            }
+        }
+
+        @Override
+        public void pauseVideo(boolean pause) {
+            if (previewView != null) {
+                previewView.updatePauseReason(PAUSE_REASON_CAPTION_EDIT, pause);
+            }
+        }
+
+        @Override
+        public long getTrimStart() {
+            return captionsEntry == null ? 0 : (long) (captionsEntry.left * captionsEntry.duration);
+        }
+
+        @Override
+        public long getTrimEnd() {
+            return captionsEntry == null ? 0 : (long) (captionsEntry.right * captionsEntry.duration);
+        }
+    };
+
+    /** The size slider's range for a text: captions are small print, the slider's whole length is for sizes that suit them. */
+    private void setTextWeightRange(EntityView entity) {
+        if (entity instanceof CaptionsView) {
+            weightChooserView.setMinMax(CaptionsController.MIN_SIZE, CaptionsController.MAX_SIZE);
+        } else {
+            weightChooserView.setMinMax(0.5f, 2f);
+        }
+    }
+
+    /** The captions entity: a text of the usual style, centred in the lower part of the video, not being edited. */
+    private CaptionsView createCaptions() {
+        onTextAdd();
+
+        Size paintingSize = getPaintingSize();
+        PointF position = centerPositionForEntity();
+        position.y *= 1.5f;
+        // white, whatever the brush's colour is (the entity isn't made in the text mode, where colorSwatch is the text's)
+        CaptionsView view = new CaptionsView(getContext(), position, (int) (paintingSize.width / 9 * CaptionsController.DEFAULT_SIZE), new Swatch(Color.WHITE, 1f, colorSwatch.brushWeight), 3);
+        view.setMinMaxFontSize((int) (0.5f * (paintingSize.width / 9f)), (int) (2f * (paintingSize.width / 9f)), () -> {
+            if (weightChooserView != null) {
+                weightChooserView.invalidate();
+            }
+        });
+        view.disableAutoresize(true);
+        view.setStickyX(EntityView.STICKY_CENTER);
+        view.setDelegate(this);
+        view.setMaxWidth(w - dp(7 + 7 + 18));
+        view.setTypeface(PersistColorPalette.getInstance(currentAccount).getCurrentTypeface());
+        view.setType(3); // plain: no frame, no outline
+        if (captions != null) {
+            captions.attach(view);
+        } else {
+            // captions saved with the video, where they can't be made anew: they still follow it
+            view.setPositionProvider(captionsHost::getVideoPosition);
+            view.setOnEditing(captionsHost::pauseVideo);
+            view.setOnSeek(captionsHost::seekVideo);
+        }
+        entitiesView.addView(view, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        setTextAlignment(view, PaintTextOptionsView.ALIGN_CENTER);
+        checkEntitiesIsVideo();
+        if (currentCropState != null) {
+            view.scale(1.0f / currentCropState.cropScale);
+            view.rotate(-(currentCropState.transformRotation + currentCropState.cropRotate));
         }
         return view;
     }
@@ -1374,6 +1560,9 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         }
 
         TextPaintView textPaintView = (TextPaintView) currentEntityView;
+        if (textPaintView instanceof CaptionsView && !((CaptionsView) textPaintView).canEdit()) {
+            return; // between captions: nothing to edit
+        }
         editingText = true;
 
         textPaintView.beginEditing();
@@ -1491,7 +1680,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         currentEntityView = entityView;
         if (oldEntity instanceof TextPaintView) {
             TextPaintView textPaintView = (TextPaintView) oldEntity;
-            if (TextUtils.isEmpty(textPaintView.getText())) {
+            if (TextUtils.isEmpty(textPaintView.getText()) && !(oldEntity instanceof CaptionsView)) {
                 removeEntity(oldEntity);
             }
         }
@@ -1510,6 +1699,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 setCurrentSwatch(textPaintView.getSwatch(), true);
 
                 float base = (int) (paintingSize.width / 9);
+                setTextWeightRange(textPaintView);
                 weightChooserView.setValueOverride(new PaintWeightChooserView.ValueOverride() {
                     @Override
                     public float get() {
@@ -1742,6 +1932,21 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             }
 
             @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                final int available = MeasureSpec.getSize(widthMeasureSpec) / getChildCount() - dp(8);
+                float maxWidth = 0;
+                for (int i = 0; i < getChildCount(); ++i) {
+                    final TextView tab = (TextView) getChildAt(i);
+                    maxWidth = Math.max(maxWidth, tab.getPaint().measureText(tab.getText().toString()) / tab.getPaint().getTextSize() * dp(14));
+                }
+                final float textSize = maxWidth > available && available > 0 ? 14f * available / maxWidth : 14f;
+                for (int i = 0; i < getChildCount(); ++i) {
+                    ((TextView) getChildAt(i)).setTextSize(TypedValue.COMPLEX_UNIT_DIP, textSize);
+                }
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+
+            @Override
             protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas);
 
@@ -1766,7 +1971,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
         drawTab = new TextView(context);
         drawTab.setText(getString(R.string.PhotoEditorDraw).toUpperCase());
-        drawTab.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP));
+        ThemeBind.selectorBackground(drawTab, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         drawTab.setPadding(0, dp(8), 0, dp(8));
         drawTab.setTextColor(Color.WHITE);
         drawTab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -1780,11 +1985,11 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 switchTab(0);
             }
         });
-        tabsLayout.addView(drawTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        tabsLayout.addView(drawTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL));
 
         stickerTab = new TextView(context);
         stickerTab.setText(getString(R.string.PhotoEditorSticker).toUpperCase());
-        stickerTab.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP));
+        ThemeBind.selectorBackground(stickerTab, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         stickerTab.setPadding(0, dp(8), 0, dp(8));
         stickerTab.setOnClickListener(v -> openStickersView());
         stickerTab.setTextColor(Color.WHITE);
@@ -1793,11 +1998,11 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         stickerTab.setTypeface(AndroidUtilities.bold());
         stickerTab.setAlpha(0.6f);
         stickerTab.setSingleLine();
-        tabsLayout.addView(stickerTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        tabsLayout.addView(stickerTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL));
 
         textTab = new TextView(context);
         textTab.setText(getString(R.string.PhotoEditorText).toUpperCase());
-        textTab.setBackground(Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP));
+        ThemeBind.selectorBackground(textTab, Theme.createSelectorDrawable(getThemedColor(Theme.key_listSelector), Theme.RIPPLE_MASK_ROUNDRECT_6DP), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         textTab.setPadding(0, dp(8), 0, dp(8));
         textTab.setTextColor(Color.WHITE);
         textTab.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
@@ -1812,7 +2017,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 createText(true);
             }
         });
-        tabsLayout.addView(textTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        tabsLayout.addView(textTab, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, Gravity.CENTER_VERTICAL));
     }
 
     private View getBarView(int index) {
@@ -1837,7 +2042,10 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
         PersistColorPalette.getInstance(currentAccount).setInTextMode(index == 2);
         colorSwatch.color = PersistColorPalette.getInstance(currentAccount).getCurrentColor();
+        // leaving the text tab brings the brush's colour back: not onto a text that happens to be selected
+        applyingBrushSwatch = index != 2;
         setCurrentSwatch(colorSwatch, true);
+        applyingBrushSwatch = false;
 
         tabsSelectionAnimator = ValueAnimator.ofFloat(0, 1).setDuration(300);
         tabsSelectionAnimator.setInterpolator(CubicBezierInterpolator.DEFAULT);
@@ -1873,7 +2081,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                     newView.setVisibility(VISIBLE);
                 }
                 if (index == 2) {
-                    weightChooserView.setMinMax(0.5f, 2f);
+                    setTextWeightRange(currentEntityView);
                 } else {
                     Brush brush = renderView.getCurrentBrush();
                     if (brush instanceof Brush.Blurer || brush instanceof Brush.Eraser) {
@@ -1934,6 +2142,9 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                     }
                     return !hasWeather;
                 }
+                if (widgetId == WIDGET_CAPTIONS) {
+                    return captions != null && captions.canAdd();
+                }
                 return true;
             }
 
@@ -1946,17 +2157,17 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                             widgetsCount++;
                         }
                     }
-                    if (widgetsCount >= MessagesController.getInstance(currentAccount).storiesSuggestedReactionsLimitDefault && !UserConfig.getInstance(currentAccount).isPremium()) {
-                        showPremiumBulletin(LocaleController.formatPluralString("StoryPremiumWidgets2", MessagesController.getInstance(currentAccount).storiesSuggestedReactionsLimitPremium));
+                    if (widgetsCount >= MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitDefault.get() && !UserConfig.getInstance(currentAccount).isPremium()) {
+                        showPremiumBulletin(LocaleController.formatPluralString("StoryPremiumWidgets2", MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitPremium.get()));
                         return false;
                     }
-                    if (widgetsCount >= MessagesController.getInstance(currentAccount).storiesSuggestedReactionsLimitPremium) {
+                    if (widgetsCount >= MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitPremium.get()) {
                         try {
                             container.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         } catch (Exception ignored) {}
                         BulletinFactory.of(container, resourcesProvider).createSimpleBulletin(R.raw.chats_infotip,
                                 getString("LimitReached", R.string.LimitReached),
-                                LocaleController.formatPluralString("StoryReactionsWidgetLimit2", MessagesController.getInstance(currentAccount).storiesSuggestedReactionsLimitPremium)
+                                LocaleController.formatPluralString("StoryReactionsWidgetLimit2", MessagesController.getInstance(currentAccount).config.storiesSuggestedReactionsLimitPremium.get())
                         ).show(true);
                         return false;
                     }
@@ -2003,6 +2214,11 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                     }
                 });
                 return false;
+            } else if (widgetId == EmojiBottomSheet.WIDGET_CAPTIONS) {
+                if (captions != null) {
+                    captions.add();
+                }
+                return true;
             } else if (widgetId == EmojiBottomSheet.WIDGET_PHOTO) {
                 alert.dismiss();
                 onGalleryClick();
@@ -2106,7 +2322,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         onOpenCloseStickersAlert(true);
     }
 
-    private void showLocationAlert(LocationView editingLocationView, Utilities.Callback2<TLRPC.MessageMedia, TL_stories.MediaArea> onLocationSelected) {
+    private void showLocationAlert(LocationView editingLocationView, Utilities.Callback2<TLRPC.MessageMedia, TLGen_MediaArea> onLocationSelected) {
         ChatAttachAlert locationAlert = new ChatAttachAlert(getContext(), new ChatActivity(null) {
             @Override
             public long getDialogId() {
@@ -2129,7 +2345,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             }
 
             @Override
-            public TLRPC.User getCurrentUser() {
+            public TLGen_User getCurrentUser() {
                 return UserConfig.getInstance(currentAccount).getCurrentUser();
             }
 
@@ -2140,15 +2356,15 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             @Override
             public void didSelectLocation(TLRPC.MessageMedia location, int locationType, boolean notify, int scheduleDate, long payStars) {
-                TL_stories.MediaArea mediaArea;
+                TLGen_MediaArea mediaArea;
                 if (location instanceof TLRPC.TL_messageMediaGeo) {
-                    TL_stories.TL_mediaAreaGeoPoint areaGeo = new TL_stories.TL_mediaAreaGeoPoint();
+                    TLGen_MediaArea_mediaAreaGeoPoint areaGeo = new TLGen_MediaArea_mediaAreaGeoPoint();
                     areaGeo.geo = location.geo;
                     mediaArea = areaGeo;
                 } else if (location instanceof TLRPC.TL_messageMediaVenue) {
                     TLRPC.TL_messageMediaVenue loc = (TLRPC.TL_messageMediaVenue) location;
                     if (loc.query_id == -1 || loc.query_id == -2) {
-                        TL_stories.TL_mediaAreaGeoPoint areaGeo = new TL_stories.TL_mediaAreaGeoPoint();
+                        TLGen_MediaArea_mediaAreaGeoPoint areaGeo = new TLGen_MediaArea_mediaAreaGeoPoint();
                         areaGeo.geo = location.geo;
                         areaGeo.address = ((TLRPC.TL_messageMediaVenue) location).geoAddress;
                         if (areaGeo.address != null) {
@@ -2167,7 +2383,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                         });
                         mediaArea = areaGeo;
                     } else {
-                        TL_stories.TL_inputMediaAreaVenue areaVenue = new TL_stories.TL_inputMediaAreaVenue();
+                        TLGen_MediaArea_inputMediaAreaVenue areaVenue = new TLGen_MediaArea_inputMediaAreaVenue();
                         areaVenue.query_id = ((TLRPC.TL_messageMediaVenue) location).query_id;
                         areaVenue.result_id = ((TLRPC.TL_messageMediaVenue) location).result_id;
                         mediaArea = areaVenue;
@@ -2227,7 +2443,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 //            }
 //
 //            @Override
-//            public TLRPC.User getCurrentUser() {
+//            public TLGen_User getCurrentUser() {
 //                return UserConfig.getInstance(currentAccount).getCurrentUser();
 //            }
 //
@@ -2321,6 +2537,10 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         measureChild(bottomLayout, widthMeasureSpec, heightMeasureSpec);
         measureChild(weightChooserView, widthMeasureSpec, heightMeasureSpec);
         measureChild(pipetteContainerLayout, widthMeasureSpec, heightMeasureSpec);
+        // only the children measured here have a size: the caption navigation buttons too
+        if (captions != null) {
+            captions.measure(width, height);
+        }
         int keyboardPad = Math.max(emojiPadding - parent.getPaddingUnderContainer(), measureKeyboardHeight());
         measureChild(overlayLayout, widthMeasureSpec, MeasureSpec.makeMeasureSpec(height - keyboardPad, MeasureSpec.EXACTLY));
 
@@ -2388,10 +2608,27 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             StoryEntry entry = initialEntry;
             initialEntry = null;
             initialEntities = null;
+            CaptionsView restoredCaptions = null;
             for (int a = 0, N = entities.size(); a < N; a++) {
                 VideoEditedInfo.MediaEntity entity = entities.get(a);
                 EntityView view;
-                if (entity.type == VideoEditedInfo.MediaEntity.TYPE_STICKER) {
+                if (entity.type == VideoEditedInfo.MediaEntity.TYPE_CAPTION) {
+                    // one entity per caption → one captions view with all of them, placed and styled as the first
+                    if (restoredCaptions != null) {
+                        restoredCaptions.addSegment(entity.captionStart, entity.captionEnd, entity.text, entity.captionWords);
+                        continue;
+                    }
+                    CaptionsView captionsView = restoredCaptions = createCaptions();
+                    captionsView.setType(entity.subType);
+                    captionsView.setTypeface(entity.textTypeface);
+                    captionsView.setBaseFontSize(entity.fontSize);
+                    setTextAlignment(captionsView, entity.textAlign);
+                    Swatch swatch = captionsView.getSwatch();
+                    swatch.color = entity.color;
+                    captionsView.setSwatch(swatch);
+                    captionsView.addSegment(entity.captionStart, entity.captionEnd, entity.text, entity.captionWords);
+                    view = captionsView;
+                } else if (entity.type == VideoEditedInfo.MediaEntity.TYPE_STICKER) {
                     StickerView stickerView = createSticker(entity.parentObject, entity.document, false);
                     if ((entity.subType & 2) != 0) {
                         stickerView.mirror();
@@ -2577,6 +2814,9 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
     @Override
     public void shutdown() {
+        if (captions != null) {
+            captions.destroy();
+        }
         renderView.shutdown();
         entitiesView.setVisibility(GONE);
         selectionContainerView.setVisibility(GONE);
@@ -2614,6 +2854,27 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
     @Override
     public void updateColors() {
         toolsPaint.setColor(0xff191919);
+    }
+    @Override
+    public void addColorKeys(HashSet<Integer> colors) {
+        colors.add(Theme.key_actionBarDefaultSubmenuBackground);
+        colors.add(Theme.key_dialogBackground);
+        colors.add(Theme.key_dialogTextBlack);
+        colors.add(Theme.key_dialogTextGray3);
+        colors.add(Theme.key_chat_emojiPanelBackground);
+        colors.add(Theme.key_chat_emojiPanelShadowLine);
+        colors.add(Theme.key_chat_emojiBottomPanelIcon);
+        colors.add(Theme.key_chat_emojiPanelBackspace);
+        colors.add(Theme.key_chat_emojiPanelIcon);
+        colors.add(Theme.key_windowBackgroundWhiteBlackText);
+        colors.add(Theme.key_featuredStickers_addedIcon);
+        colors.add(Theme.key_profile_tabSelectedText);
+        colors.add(Theme.key_profile_tabText);
+        colors.add(Theme.key_profile_tabSelectedLine);
+        colors.add(Theme.key_profile_tabSelector);
+        colors.add(Theme.key_chat_emojiSearchIcon);
+        colors.add(Theme.key_chat_emojiSearchBackground);
+        colors.add(Theme.key_windowBackgroundGray);
     }
 
     private boolean forceChanges;
@@ -2674,6 +2935,13 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 boolean drawThisEntity = true;
                 VideoEditedInfo.MediaEntity mediaEntity = new VideoEditedInfo.MediaEntity();
                 ImageReceiver makeVisibleAfterwards = null;
+                if (entity instanceof CaptionsView) {
+                    // never drawn into a picture: the video's renderer shows each caption in its time
+                    if (entities != null) {
+                        ((CaptionsView) entity).toMediaEntities(entities, entitiesView.getMeasuredWidth(), entitiesView.getMeasuredHeight());
+                    }
+                    continue;
+                }
                 if (entities != null) {
                     if (entity instanceof TextPaintView) {
                         mediaEntity.type = VideoEditedInfo.MediaEntity.TYPE_TEXT;
@@ -2792,7 +3060,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                         mediaEntity.density = locationView.marker.density;
                         mediaEntity.media = locationView.location;
                         mediaEntity.mediaArea = locationView.mediaArea;
-                        mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
+                        mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
                         TLRPC.Document emojiDocument = locationView.marker.getCodeEmojiDocument();
                         if (emojiDocument != null) {
                             VideoEditedInfo.EmojiEntity tlentity = new VideoEditedInfo.EmojiEntity();
@@ -2815,12 +3083,12 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                         mediaEntity.color = weatherView.hasColor() ? weatherView.getColor() : 0;
                         mediaEntity.density = weatherView.marker.density;
                         mediaEntity.weather = weatherView.weather;
-                        TL_stories.TL_mediaAreaWeather area = new TL_stories.TL_mediaAreaWeather();
+                        TLGen_MediaArea_mediaAreaWeather area = new TLGen_MediaArea_mediaAreaWeather();
                         area.emoji = weatherView.weather.emoji;
                         area.temperature_c = (int) Math.round(weatherView.weather.temperature);
                         area.color = weatherView.marker.outlinePaint.getColor();
                         mediaEntity.mediaArea = area;
-                        mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
+                        mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
                         TLRPC.Document emojiDocument = weatherView.marker.getCodeEmojiDocument();
                         if (emojiDocument != null) {
                             VideoEditedInfo.EmojiEntity tlentity = new VideoEditedInfo.EmojiEntity();
@@ -2852,21 +3120,21 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                             mediaEntity.linkSettings.flags |= 4;
                             mediaEntity.linkSettings.photoSize = linkView.marker.getPhotoSide();
                         }
-                        mediaEntity.mediaArea = new TL_stories.TL_mediaAreaUrl();
+                        mediaEntity.mediaArea = new TLGen_MediaArea_mediaAreaUrl();
                         if (linkView.link == null) {
                             continue;
                         }
-                        ((TL_stories.TL_mediaAreaUrl) mediaEntity.mediaArea).url = linkView.link.webpage != null && !TextUtils.isEmpty(linkView.link.webpage.url) ? linkView.link.webpage.url : linkView.link.url;
-                        mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
+                        ((TLGen_MediaArea_mediaAreaUrl) mediaEntity.mediaArea).url = linkView.link.webpage != null && !TextUtils.isEmpty(linkView.link.webpage.url) ? linkView.link.webpage.url : linkView.link.url;
+                        mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
                     } else if (entity instanceof ReactionWidgetEntityView) {
                         skipDrawToBitmap = true;
                         ReactionWidgetEntityView reactionView = (ReactionWidgetEntityView) entity;
                         mediaEntity.type = VideoEditedInfo.MediaEntity.TYPE_REACTION;
-                        mediaEntity.mediaArea = new TL_stories.TL_mediaAreaSuggestedReaction();
+                        mediaEntity.mediaArea = new TLGen_MediaArea_mediaAreaSuggestedReaction();
                         mediaEntity.mediaArea.reaction = ReactionsUtils.toTLReaction(reactionView.getCurrentReaction());
                         mediaEntity.mediaArea.dark = reactionView.isDark();
                         mediaEntity.mediaArea.flipped = reactionView.isMirrored();
-                        mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
+                        mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
                     } else if (entity instanceof RoundView) {
                         skipDrawToBitmap = true;
                         RoundView roundView = (RoundView) entity;
@@ -2891,17 +3159,17 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                         mediaEntity.width = mediaEntity.viewWidth = messageView.getWidth();
                         mediaEntity.height = mediaEntity.viewHeight = messageView.getHeight();
                         final MessageObject message = messageView.messageObjects.size() > 0 ? messageView.messageObjects.get(0) : null;
-                        if (message != null && message.messageOwner != null && message.messageOwner.action instanceof TLRPC.TL_messageActionStarGiftUnique) {
-                            final TLRPC.TL_messageActionStarGiftUnique action = (TLRPC.TL_messageActionStarGiftUnique) message.messageOwner.action;
+                        if (message != null && message.messageOwner != null && message.messageOwner.action instanceof TLGen_MessageAction_messageActionStarGiftUnique) {
+                            final TLGen_MessageAction_messageActionStarGiftUnique action = (TLGen_MessageAction_messageActionStarGiftUnique) message.messageOwner.action;
                             final TL_stars.StarGift starGift = action.gift;
-                            mediaEntity.mediaArea = new TL_stories.TL_mediaAreaStarGift();
-                            ((TL_stories.TL_mediaAreaStarGift) mediaEntity.mediaArea).slug = starGift.slug;
-                            mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
-                            ChatActionCell cell = null;
+                            mediaEntity.mediaArea = new TLGen_MediaArea_mediaAreaStarGift();
+                            ((TLGen_MediaArea_mediaAreaStarGift) mediaEntity.mediaArea).slug = starGift.slug;
+                            mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
+                            ChatUniqueGiftActionCell cell = null;
                             for (int j = 0; j < messageView.listView.getChildCount(); ++j) {
                                 View child = messageView.listView.getChildAt(j);
-                                if (child instanceof ChatActionCell) {
-                                    cell = (ChatActionCell) child;
+                                if (child instanceof ChatUniqueGiftActionCell) {
+                                    cell = (ChatUniqueGiftActionCell) child;
                                     break;
                                 }
                             }
@@ -2910,11 +3178,11 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                                 imageReceiver.setVisible(false, false);
                                 makeVisibleAfterwards = imageReceiver;
 
-                                final TL_stars.starGiftAttributeModel model = findAttribute(starGift.attributes, TL_stars.starGiftAttributeModel.class);
+                                final TLGen_StarGiftAttribute_starGiftAttributeModel model = findAttribute(starGift.attributes, TLGen_StarGiftAttribute_starGiftAttributeModel.class);
                                 if (model != null) {
                                     final float size = dp(110);
-                                    final float cx = messageView.listView.getX() + cell.getX() + cell.starGiftLayoutX + imageReceiver.getCenterX();
-                                    final float cy = messageView.listView.getY() + cell.getY() + cell.starGiftLayoutY + imageReceiver.getCenterY();
+                                    final float cx = messageView.listView.getX() + cell.getX() + cell.cardX + imageReceiver.getCenterX();
+                                    final float cy = messageView.listView.getY() + cell.getY() + cell.cardY + imageReceiver.getCenterY();
 
                                     final VideoEditedInfo.MediaEntity stickerEntity = new VideoEditedInfo.MediaEntity();
                                     stickerEntity.type = VideoEditedInfo.MediaEntity.TYPE_STICKER;
@@ -2965,13 +3233,13 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                                 }
                             }
                         } else if (message != null) {
-                            mediaEntity.mediaArea = new TL_stories.TL_inputMediaAreaChannelPost();
-                            mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
-                            ((TL_stories.TL_inputMediaAreaChannelPost) mediaEntity.mediaArea).channel = MessagesController.getInstance(currentAccount).getInputChannel(-StoryEntry.getRepostDialogId(message));
-                            ((TL_stories.TL_inputMediaAreaChannelPost) mediaEntity.mediaArea).msg_id = StoryEntry.getRepostMessageId(message);
+                            mediaEntity.mediaArea = new TLGen_MediaArea_inputMediaAreaChannelPost();
+                            mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
+                            ((TLGen_MediaArea_inputMediaAreaChannelPost) mediaEntity.mediaArea).channel = MessagesController.getInstance(currentAccount).getInputChannel(-StoryEntry.getRepostDialogId(message));
+                            ((TLGen_MediaArea_inputMediaAreaChannelPost) mediaEntity.mediaArea).msg_id = StoryEntry.getRepostMessageId(message);
                         } else {
-                            mediaEntity.mediaArea = new TL_stories.TL_inputMediaAreaChannelPost();
-                            mediaEntity.mediaArea.coordinates = new TL_stories.TL_mediaAreaCoordinates();
+                            mediaEntity.mediaArea = new TLGen_MediaArea_inputMediaAreaChannelPost();
+                            mediaEntity.mediaArea.coordinates = new TLGen_MediaAreaCoordinates_mediaAreaCoordinates();
                         }
                         if (!drawMessage) {
                             skipDrawToBitmap = true;
@@ -3442,8 +3710,8 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
     }
 
     @Override
-    public List<TLRPC.InputDocument> getMasks() {
-        ArrayList<TLRPC.InputDocument> result = null;
+    public List<TLGen_InputDocument> getMasks() {
+        ArrayList<TLGen_InputDocument> result = null;
         int count = entitiesView.getChildCount();
         for (int a = 0; a < count; a++) {
             View child = entitiesView.getChildAt(a);
@@ -3452,7 +3720,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                 if (result == null) {
                     result = new ArrayList<>();
                 }
-                TLRPC.TL_inputDocument inputDocument = new TLRPC.TL_inputDocument();
+                TLGen_InputDocument_inputDocument inputDocument = new TLGen_InputDocument_inputDocument();
                 inputDocument.id = document.id;
                 inputDocument.access_hash = document.access_hash;
                 inputDocument.file_reference = document.file_reference;
@@ -3480,7 +3748,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                                     if (result == null) {
                                         result = new ArrayList<>();
                                     }
-                                    TLRPC.TL_inputDocument inputDocument = new TLRPC.TL_inputDocument();
+                                    TLGen_InputDocument_inputDocument inputDocument = new TLGen_InputDocument_inputDocument();
                                     inputDocument.id = document.id;
                                     inputDocument.access_hash = document.access_hash;
                                     inputDocument.file_reference = document.file_reference;
@@ -3668,7 +3936,9 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         }
 
         if (currentEntityView instanceof TextPaintView) {
-            ((TextPaintView) currentEntityView).setSwatch(new Swatch(swatch.color, swatch.colorLocation, swatch.brushWeight));
+            if (!applyingBrushSwatch) {
+                ((TextPaintView) currentEntityView).setSwatch(new Swatch(swatch.color, swatch.colorLocation, swatch.brushWeight));
+            }
         } else if (updatedColor && currentEntityView instanceof LocationView) {
             ((LocationView) currentEntityView).setColor(swatch.color);
             ((LocationView) currentEntityView).setType(3);
@@ -3822,23 +4092,23 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             imageView = new ImageView(context);
             imageView.setScaleType(ImageView.ScaleType.CENTER);
-            imageView.setColorFilter(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+            ThemeBind.colorFilter(imageView, Theme.key_actionBarDefaultSubmenuItem, PaintView.this.resourcesProvider, PorterDuff.Mode.SRC_ATOP);
             imagesView.addView(imageView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
             image2View = new ImageView(context);
             image2View.setScaleType(ImageView.ScaleType.CENTER);
-            image2View.setColorFilter(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+            ThemeBind.colorFilter(image2View, Theme.key_actionBarDefaultSubmenuItem, PaintView.this.resourcesProvider, PorterDuff.Mode.SRC_ATOP);
             image2View.setVisibility(View.GONE);
             imagesView.addView(image2View, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER));
 
             textView = new TextView(context);
-            textView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+            ThemeBind.textColor(textView, Theme.key_actionBarDefaultSubmenuItem, PaintView.this.resourcesProvider);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             addView(textView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.LEFT | Gravity.CENTER_VERTICAL, 0, 0, 16, 0));
 
             checkView = new ImageView(context);
             checkView.setImageResource(R.drawable.msg_text_check);
             checkView.setScaleType(ImageView.ScaleType.CENTER);
-            checkView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_radioBackgroundChecked), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(checkView, Theme.key_radioBackgroundChecked, PaintView.this.resourcesProvider, PorterDuff.Mode.MULTIPLY);
             checkView.setVisibility(View.GONE);
             addView(checkView, LayoutHelper.createLinear(50, LayoutHelper.MATCH_PARENT));
         }
@@ -4033,7 +4303,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             if (!(entityView instanceof MessageEntityView)) {
                 TextView deleteView = new TextView(getContext());
-                deleteView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+                ThemeBind.textColor(deleteView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
                 deleteView.setGravity(Gravity.CENTER_VERTICAL);
                 deleteView.setLines(1);
                 deleteView.setSingleLine();
@@ -4059,7 +4329,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             if (entityView instanceof TextPaintView) {
                 TextView editView = new TextView(getContext());
-                editView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+                ThemeBind.textColor(editView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
                 editView.setGravity(Gravity.CENTER_VERTICAL);
                 editView.setLines(1);
                 editView.setSingleLine();
@@ -4166,7 +4436,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             if (entitiesView.indexOfChild(entityView) != entitiesView.getChildCount() - 1 && !(entityView instanceof ReactionWidgetEntityView)) {
                 TextView bringToFrontView = new TextView(getContext());
-                bringToFrontView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+                ThemeBind.textColor(bringToFrontView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
                 bringToFrontView.setLines(1);
                 bringToFrontView.setSingleLine();
                 bringToFrontView.setEllipsize(TextUtils.TruncateAt.END);
@@ -4183,9 +4453,9 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
                     }
                 });
                 parent.addView(bringToFrontView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 44));
-            } else if (!(entityView instanceof PhotoView) && !(entityView instanceof MessageEntityView) && !(entityView instanceof RoundView) && !(entityView instanceof LocationView) && !(entityView instanceof WeatherView) && !(entityView instanceof LinkView) && !(entityView instanceof ReactionWidgetEntityView)) {
+            } else if (!(entityView instanceof CaptionsView) && !(entityView instanceof PhotoView) && !(entityView instanceof MessageEntityView) && !(entityView instanceof RoundView) && !(entityView instanceof LocationView) && !(entityView instanceof WeatherView) && !(entityView instanceof LinkView) && !(entityView instanceof ReactionWidgetEntityView)) {
                 TextView duplicateView = new TextView(getContext());
-                duplicateView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+                ThemeBind.textColor(duplicateView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
                 duplicateView.setLines(1);
                 duplicateView.setSingleLine();
                 duplicateView.setEllipsize(TextUtils.TruncateAt.END);
@@ -4207,12 +4477,12 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
             for (int i = 0; i < parent.getChildCount(); ++i) {
                 View child = parent.getChildAt(i);
-                child.setBackground(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector),
+                ThemeBind.selectorBackground(child, Theme.createRadSelectorDrawable(getThemedColor(Theme.key_listSelector),
                     i == 0 ? 8 : 0,
                     i == parent.getChildCount() - 1 ? 8 : 0,
                     i == parent.getChildCount() - 1 ? 8 : 0,
                     i == 0 ? 8 : 0
-                ));
+                ), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
             }
 
             popupLayout.addView(parent);
@@ -4226,7 +4496,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
 
     private TextView createActionLayoutButton(int tag, String title) {
         TextView textView = new TextView(getContext());
-        textView.setTextColor(getThemedColor(Theme.key_actionBarDefaultSubmenuItem));
+        ThemeBind.textColor(textView, Theme.key_actionBarDefaultSubmenuItem, resourcesProvider);
         textView.setGravity(Gravity.CENTER_VERTICAL);
         textView.setLines(1);
         textView.setSingleLine();
@@ -4464,7 +4734,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
             }
         } else if (obj instanceof TLRPC.Document) {
 
-        } else if (obj instanceof TLRPC.WebDocument) {
+        } else if (obj instanceof TLGen_WebDocument) {
 
         }
         if (a > 1) {
@@ -4501,7 +4771,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
     }
 
     private PaintView.StickerPosition calculateStickerPosition(TLRPC.Document document) {
-        TLRPC.TL_maskCoords maskCoords = null;
+        TLGen_MaskCoords maskCoords = null;
 
         for (int a = 0; a < document.attributes.size(); a++) {
             TLRPC.DocumentAttribute attribute = document.attributes.get(a);
@@ -4554,7 +4824,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         }
     }
 
-    private PhotoFace getRandomFaceWithVacantAnchor(int anchor, long documentId, TLRPC.TL_maskCoords maskCoords) {
+    private PhotoFace getRandomFaceWithVacantAnchor(int anchor, long documentId, TLGen_MaskCoords maskCoords) {
         if (anchor < 0 || anchor > 3 || faces.isEmpty()) {
             return null;
         }
@@ -4574,7 +4844,7 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
         return selectedFace;
     }
 
-    private boolean isFaceAnchorOccupied(PhotoFace face, int anchor, long documentId, TLRPC.TL_maskCoords maskCoords) {
+    private boolean isFaceAnchorOccupied(PhotoFace face, int anchor, long documentId, TLGen_MaskCoords maskCoords) {
         PointF anchorPoint = face.getPointForAnchor(anchor);
         if (anchorPoint == null) {
             return true;
@@ -5416,6 +5686,10 @@ public class PaintView extends SizeNotifierFrameLayoutPhoto implements IPhotoPai
     @Override
     protected void onDetachedFromWindow() {
         destroyed = true;
+        if (captions != null) {
+            captions.onDetached();
+        }
+        captionsHost.pauseVideo(false);
         if (reactionLayout != null) {
             AndroidUtilities.removeFromParent(reactionLayout);
             reactionLayout = null;

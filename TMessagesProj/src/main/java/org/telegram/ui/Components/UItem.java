@@ -12,6 +12,7 @@ import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.tl.TL_stats;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Business.BusinessLinksActivity;
@@ -130,6 +131,16 @@ public class UItem extends AdapterWithDiffUtils.Item {
         return i;
     }
 
+    /**
+     * Adds a custom item whose wrapper always has the full measured height of its RecyclerView.
+     * Unlike asFullscreenCustom(), this method never subtracts ActionBar, inset or padding values.
+     */
+    public static UItem asViewportCustom(View view) {
+        UItem i = new UItem(UniversalAdapter.VIEW_TYPE_VIEWPORT_CUSTOM, false);
+        i.view = view;
+        return i;
+    }
+
     public static UItem asFullscreenCustom(View view, int minusHeight) {
         return asFullscreenCustom(view, minusHeight, false);
     }
@@ -228,6 +239,14 @@ public class UItem extends AdapterWithDiffUtils.Item {
         UItem i = new UItem(UniversalAdapter.VIEW_TYPE_TEXT, false);
         i.id = id;
         i.text = text;
+        return i;
+    }
+
+    public static UItem asButtonLoadingValue(int id, CharSequence text) {
+        UItem i = new UItem(UniversalAdapter.VIEW_TYPE_TEXT, false);
+        i.id = id;
+        i.text = text;
+        i.locked = true;
         return i;
     }
 
@@ -563,7 +582,7 @@ public class UItem extends AdapterWithDiffUtils.Item {
         return item;
     }
 
-    public UItem withOpenButton(Utilities.Callback<TLRPC.User> onOpenButton) {
+    public UItem withOpenButton(Utilities.Callback<TLGen_User> onOpenButton) {
         this.locked = true;
         this.object2 = onOpenButton;
         return this;

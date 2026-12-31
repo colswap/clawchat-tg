@@ -47,11 +47,13 @@ import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ChatActivity;
-import org.telegram.ui.Components.AnimatedFileDrawable;
+import org.telegram.ui.Components.AnimatedFileNative;
 import org.telegram.ui.Components.PhotoFilterView;
 import org.telegram.ui.Components.RLottieNative;
+import org.telegram.ui.Components.voip.AnimatedFileInfo;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -74,12 +76,12 @@ public class StoryEntry {
     public boolean isEditSaved;
     public double fileDuration = -1;
     public boolean editedMedia, editedCaption, editedPrivacy;
-    public ArrayList<TL_stories.MediaArea> editedMediaAreas;
+    public ArrayList<TLGen_MediaArea> editedMediaAreas;
 
     public boolean isRepost;
     public boolean isShare;
     public CharSequence repostPeerName;
-    public TLRPC.Peer repostPeer;
+    public TLGen_Peer repostPeer;
     public int repostStoryId;
     public String repostCaption;
     public TLRPC.MessageMedia repostMedia;
@@ -91,7 +93,7 @@ public class StoryEntry {
     public TLRPC.TL_error error;
 
     public String audioPath;
-    public TLRPC.InputDocument audioDocument;
+    public TLGen_InputDocument audioDocument;
     public String audioAuthor, audioTitle;
     public long audioDuration;
     public long audioOffset;
@@ -143,7 +145,7 @@ public class StoryEntry {
     public float roundLeft, roundRight = 1;
     public float roundVolume = 1;
 
-    public TLRPC.InputPeer peer;
+    public TLGen_InputPeer peer;
     public HashSet<Integer> albums;
 
     public Drawable backgroundDrawable;
@@ -155,7 +157,7 @@ public class StoryEntry {
     public CharSequence caption;
     public boolean captionEntitiesAllowed = true;
     public StoryPrivacyBottomSheet.StoryPrivacy privacy;
-    public final ArrayList<TLRPC.InputPrivacyRule> privacyRules = new ArrayList<>();
+    public final ArrayList<TLGen_InputPrivacyRule> privacyRules = new ArrayList<>();
 
     public boolean pinned = true;
     public boolean allowScreenshots;
@@ -181,8 +183,8 @@ public class StoryEntry {
     public File paintEntitiesFile;
     public long averageDuration = 5000;
     public ArrayList<VideoEditedInfo.MediaEntity> mediaEntities;
-    public List<TLRPC.InputDocument> stickers;
-    public List<TLRPC.InputDocument> editStickers;
+    public List<TLGen_InputDocument> stickers;
+    public List<TLGen_InputDocument> editStickers;
     public File messageFile;
     public File messageVideoMaskFile;
     public File backgroundFile;
@@ -210,7 +212,7 @@ public class StoryEntry {
         }
         if (messageObjects != null && messageObjects.size() == 1) {
             final MessageObject messageObject = messageObjects.get(0);
-            if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLRPC.TL_messageActionStarGiftUnique) {
+            if (messageObject != null && messageObject.messageOwner != null && messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionStarGiftUnique) {
                 return true;
             }
         }
@@ -368,7 +370,7 @@ public class StoryEntry {
                 final File file = filterFile != null ? filterFile : this.file;
                 if (file != null) {
                     try {
-                        Bitmap fileBitmap = getScaledBitmap(opts -> BitmapFactory.decodeFile(file.getPath(), opts), w, h, true, true);
+                        Bitmap fileBitmap = getScaledBitmap(opts -> BitmapFactory.decodeFile(file.getPath(), opts), w, h, orientation, true, true);
                         final float s = (float) width / fileBitmap.getWidth();
                         tempMatrix.preScale(s, s);
                         tempMatrix.postScale(scale, scale);
@@ -485,6 +487,16 @@ public class StoryEntry {
     }
 
     public static Bitmap getScaledBitmap(DecodeBitmap decode, int maxWidth, int maxHeight, boolean allowBlur, boolean scale) {
+        return getScaledBitmap(decode, maxWidth, maxHeight, 0, allowBlur, scale);
+    }
+
+    public static Bitmap getScaledBitmap(DecodeBitmap decode, int maxWidth, int maxHeight, int orientation, boolean allowBlur, boolean scale) {
+        if (orientation == 90 || orientation == 270) {
+            int s = maxWidth;
+            maxWidth = maxHeight;
+            maxHeight = s;
+        }
+
         BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inJustDecodeBounds = true;
         decode.decode(opts);
@@ -511,20 +523,10 @@ public class StoryEntry {
             final int w = (int) (bitmap.getWidth() * s), h = (int) (bitmap.getHeight() * s);
 
             Bitmap scaledBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas canvas = new Canvas(scaledBitmap);
 
-            final Matrix matrix = new Matrix();
-            final BitmapShader shader = new BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-            paint.setShader(shader);
+            Utilities.libyuvARGBSaleBitmap(bitmap, scaledBitmap, Utilities.libyuv_ScaleFilter.Box);
 
             int blurRadius = Utilities.clamp(Math.round(1f / s), 8, 0);
-
-            matrix.reset();
-            matrix.postScale(s, s);
-            shader.setLocalMatrix(matrix);
-            canvas.drawRect(0, 0, w, h, paint);
-
 //            if (allowBlur && blurRadius > 0) {
 //                Utilities.stackBlurBitmap(scaledBitmap, blurRadius);
 //            }
@@ -532,8 +534,15 @@ public class StoryEntry {
             return scaledBitmap;
         } else {
             opts.inScaled = true;
-            opts.inDensity = opts.outWidth;
-            opts.inTargetDensity = maxWidth;
+            final float scaleX = maxWidth / (float) opts.outWidth;
+            final float scaleY = maxHeight / (float) opts.outHeight;
+            if (scaleX > scaleY) {
+                opts.inDensity = opts.outWidth;
+                opts.inTargetDensity = maxWidth;
+            } else {
+                opts.inDensity = opts.outHeight;
+                opts.inTargetDensity = maxHeight;
+            }
             return decode.decode(opts);
         }
     }
@@ -776,7 +785,7 @@ public class StoryEntry {
             return false;
         }
         long dialogId = messageObject.getDialogId();
-        TLRPC.Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-dialogId);
         if (chat != null && chat.noforwards) {
             return false;
         }
@@ -796,9 +805,9 @@ public class StoryEntry {
 
     public static Boolean useForwardForRepost(MessageObject messageObject) {
         if (messageObject == null || messageObject.messageOwner == null) return null;
-        TLRPC.Peer peer = messageObject.messageOwner.peer_id;
+        TLGen_Peer peer = messageObject.messageOwner.peer_id;
         long dialogId = DialogObject.getPeerDialogId(peer);
-        TLRPC.Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-dialogId);
+        TLGen_Chat chat = MessagesController.getInstance(messageObject.currentAccount).getChat(-dialogId);
         if (chat != null && chat.noforwards || !ChatObject.isChannelAndNotMegaGroup(chat)) {
             if (messageObject.messageOwner.fwd_from != null && messageObject.messageOwner.fwd_from.from_id != null && (messageObject.messageOwner.fwd_from.flags & 4) != 0) {
                 dialogId = DialogObject.getPeerDialogId(messageObject.messageOwner.fwd_from.from_id);
@@ -1242,8 +1251,8 @@ public class StoryEntry {
             resultHeight = 1280;
         }
         final String videoPath = file == null ? null : file.getAbsolutePath();
-        final int[][] params = new int[Math.max(1, isCollage() ? collageContent.size() : 0)][AnimatedFileDrawable.PARAM_NUM_COUNT];
-        params[0] = new int[AnimatedFileDrawable.PARAM_NUM_COUNT];
+        final int[][] params = new int[Math.max(1, isCollage() ? collageContent.size() : 0)][AnimatedFileInfo.PARAM_NUM_COUNT];
+        params[0] = new int[AnimatedFileInfo.PARAM_NUM_COUNT];
         Runnable fill = () -> {
             VideoEditedInfo info = new VideoEditedInfo();
 
@@ -1263,9 +1272,9 @@ public class StoryEntry {
             if (isVideo && videoPath != null && !isCollage()) {
                 info.originalPath = videoPath;
                 info.isPhoto = false;
-                info.framerate = Math.min(59, params[0][AnimatedFileDrawable.PARAM_NUM_FRAMERATE]);
+                info.framerate = Math.min(59, params[0][AnimatedFileInfo.PARAM_NUM_FRAMERATE]);
                 int videoBitrate = MediaController.getVideoBitrate(videoPath);
-                info.originalBitrate = videoBitrate == -1 ? params[0][AnimatedFileDrawable.PARAM_NUM_BITRATE] : videoBitrate;
+                info.originalBitrate = videoBitrate == -1 ? params[0][AnimatedFileInfo.PARAM_NUM_BITRATE] : videoBitrate;
                 if (info.originalBitrate < 1_000_000 && (mediaEntities != null && !mediaEntities.isEmpty())) {
                     info.bitrate = 2_000_000;
                     info.originalBitrate = -1;
@@ -1276,13 +1285,13 @@ public class StoryEntry {
                     info.bitrate = Utilities.clamp(info.originalBitrate, 3_000_000, 500_000);
                 }
                 FileLog.d("story bitrate, original = " + info.originalBitrate + " => " + info.bitrate);
-                info.originalDuration = (duration = params[0][AnimatedFileDrawable.PARAM_NUM_DURATION]) * 1000L;
+                info.originalDuration = (duration = params[0][AnimatedFileInfo.PARAM_NUM_DURATION]) * 1000L;
                 info.startTime = (long) (left * duration) * 1000L;
                 info.endTime = (long) (right * duration) * 1000L;
                 info.estimatedDuration = info.endTime - info.startTime;
                 info.volume = videoVolume;
                 info.muted = muted;
-                info.estimatedSize = (long) (params[0][AnimatedFileDrawable.PARAM_NUM_AUDIO_FRAME_SIZE] + params[0][AnimatedFileDrawable.PARAM_NUM_DURATION] / 1000.0f * encoderBitrate / 8);
+                info.estimatedSize = (long) (params[0][AnimatedFileInfo.PARAM_NUM_AUDIO_FRAME_SIZE] + params[0][AnimatedFileInfo.PARAM_NUM_DURATION] / 1000.0f * encoderBitrate / 8);
                 info.estimatedSize = Math.max(file.length(), info.estimatedSize);
                 info.filterState = filterState;
                 info.blurPath = paintBlurFile == null ? null : paintBlurFile.getPath();
@@ -1300,9 +1309,9 @@ public class StoryEntry {
                         StoryEntry e = collageContent.get(i);
                         if (e.isVideo) {
                             hasVideo = true;
-                            e.width = Math.max(e.width, params[i][AnimatedFileDrawable.PARAM_NUM_WIDTH]);
-                            e.height = Math.max(e.height, params[i][AnimatedFileDrawable.PARAM_NUM_HEIGHT]);
-                            e.duration = Math.max(e.duration, params[i][AnimatedFileDrawable.PARAM_NUM_DURATION]);
+                            e.width = Math.max(e.width, params[i][AnimatedFileInfo.PARAM_NUM_WIDTH]);
+                            e.height = Math.max(e.height, params[i][AnimatedFileInfo.PARAM_NUM_HEIGHT]);
+                            e.duration = Math.max(e.duration, params[i][AnimatedFileInfo.PARAM_NUM_DURATION]);
                         }
                     }
                     info.collageParts = VideoEditedInfo.Part.toParts(this);
@@ -1420,19 +1429,19 @@ public class StoryEntry {
             final String[] paths = new String[collageContent.size()];
             for (int i = 0; i < collageContent.size(); ++i) {
                 paths[i] = collageContent.get(i).file == null ? null : collageContent.get(i).file.getAbsolutePath();
-                params[i] = new int[AnimatedFileDrawable.PARAM_NUM_COUNT];
+                params[i] = new int[AnimatedFileInfo.PARAM_NUM_COUNT];
             }
             Utilities.globalQueue.postRunnable(() -> {
                 for (int i = 0; i < paths.length; ++i)
                     if (paths[i] != null)
-                        AnimatedFileDrawable.getVideoInfo(paths[i], params[i], 0);
+                        AnimatedFileNative.getVideoInfo(paths[i], params[i], 0);
                 AndroidUtilities.runOnUIThread(fill);
             });
         } else if (file == null) {
             fill.run();
         } else {
             Utilities.globalQueue.postRunnable(() -> {
-                AnimatedFileDrawable.getVideoInfo(videoPath, params[0], 0);
+                AnimatedFileNative.getVideoInfo(videoPath, params[0], 0);
                 AndroidUtilities.runOnUIThread(fill);
             });
         }
@@ -1538,14 +1547,14 @@ public class StoryEntry {
         if (storyItem == null || storyItem.media == null) {
             return;
         }
-        final TLRPC.TL_messages_getAttachedStickers req = new TLRPC.TL_messages_getAttachedStickers();
+        final TLMethod_messages_getAttachedStickers req = new TLMethod_messages_getAttachedStickers();
         if (storyItem.media.photo != null) {
             TLRPC.Photo photo = (TLRPC.Photo) storyItem.media.photo;
             if (!photo.has_stickers) {
                 return;
             }
-            TLRPC.TL_inputStickeredMediaPhoto inputStickeredMediaPhoto = new TLRPC.TL_inputStickeredMediaPhoto();
-            inputStickeredMediaPhoto.id = new TLRPC.TL_inputPhoto();
+            TLGen_InputStickeredMedia_inputStickeredMediaPhoto inputStickeredMediaPhoto = new TLGen_InputStickeredMedia_inputStickeredMediaPhoto();
+            inputStickeredMediaPhoto.id = new TLGen_InputPhoto_inputPhoto();
             inputStickeredMediaPhoto.id.id = photo.id;
             inputStickeredMediaPhoto.id.access_hash = photo.access_hash;
             inputStickeredMediaPhoto.id.file_reference = photo.file_reference;
@@ -1558,8 +1567,8 @@ public class StoryEntry {
             if (!MessageObject.isDocumentHasAttachedStickers(document)) {
                 return;
             }
-            TLRPC.TL_inputStickeredMediaDocument inputStickeredMediaDocument = new TLRPC.TL_inputStickeredMediaDocument();
-            inputStickeredMediaDocument.id = new TLRPC.TL_inputDocument();
+            TLGen_InputStickeredMedia_inputStickeredMediaDocument inputStickeredMediaDocument = new TLGen_InputStickeredMedia_inputStickeredMediaDocument();
+            inputStickeredMediaDocument.id = new TLGen_InputDocument_inputDocument();
             inputStickeredMediaDocument.id.id = document.id;
             inputStickeredMediaDocument.id.access_hash = document.access_hash;
             inputStickeredMediaDocument.id.file_reference = document.file_reference;
@@ -1576,19 +1585,19 @@ public class StoryEntry {
                 editStickers = new ArrayList<>();
                 Vector vector = (Vector) response;
                 for (int i = 0; i < vector.objects.size(); ++i) {
-                    TLRPC.StickerSetCovered setCovered = (TLRPC.StickerSetCovered) vector.objects.get(i);
+                    TLGen_StickerSetCovered setCovered = (TLGen_StickerSetCovered) vector.objects.get(i);
                     TLRPC.Document document = setCovered.cover;
                     if (document == null && !setCovered.covers.isEmpty()) {
                         document = setCovered.covers.get(0);
                     }
-                    if (document == null && setCovered instanceof TLRPC.TL_stickerSetFullCovered) {
-                        TLRPC.TL_stickerSetFullCovered fullCovered = ((TLRPC.TL_stickerSetFullCovered) setCovered);
+                    if (document == null && setCovered instanceof TLGen_StickerSetCovered_stickerSetFullCovered) {
+                        TLGen_StickerSetCovered_stickerSetFullCovered fullCovered = ((TLGen_StickerSetCovered_stickerSetFullCovered) setCovered);
                         if (!fullCovered.documents.isEmpty()) {
                             document = fullCovered.documents.get(0);
                         }
                     }
                     if (document != null) {
-                        TLRPC.InputDocument inputDocument = new TLRPC.TL_inputDocument();
+                        TLGen_InputDocument inputDocument = new TLGen_InputDocument_inputDocument();
                         inputDocument.id = document.id;
                         inputDocument.access_hash = document.access_hash;
                         inputDocument.file_reference = document.file_reference;

@@ -43,6 +43,7 @@ import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.Emoji;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -50,15 +51,16 @@ import org.telegram.messenger.NotificationCenter;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
+import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
-import org.telegram.tgnet.tl.TL_chatlists;
-import org.telegram.tgnet.tl.TL_update;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.GroupCreateUserCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.ChatActivity;
@@ -72,20 +74,33 @@ import java.util.List;
 
 public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
 
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            final int color = Theme.getColor(Theme.key_dialogBackground);
+            if (navBarColor != color) {
+                fixNavigationBar(color);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
     private String slug;
     private int filterId = -1;
-    private TL_chatlists.chatlist_ChatlistInvite invite;
-    private TL_chatlists.TL_chatlists_chatlistUpdates updates;
+    private TLGen_chatlists_ChatlistInvite invite;
+    private TLGen_chatlists_ChatlistUpdates updates;
     private boolean deleting;
 
     private CharSequence title = "";
     private ArrayList<TLRPC.MessageEntity> titleEntities = new ArrayList<>();
     private boolean titleNoanimate;
     private CharSequence escapedTitle = "";
-    private ArrayList<TLRPC.Peer> peers;
+    private ArrayList<TLGen_Peer> peers;
     private ArrayList<Long> alreadyJoined = new ArrayList<>();
     private ArrayList<Long> selectedPeers = new ArrayList<>();
-    private ArrayList<TLRPC.Peer> alreadyPeers;
+    private ArrayList<TLGen_Peer> alreadyPeers;
 
     private FrameLayout bulletinContainer;
 
@@ -122,8 +137,8 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         final MessagesController.DialogFilter filter = f;
 
         Runnable showDeleteAlert = () -> {
-            TL_chatlists.TL_chatlists_getLeaveChatlistSuggestions req = new TL_chatlists.TL_chatlists_getLeaveChatlistSuggestions();
-            req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
+            TLMethod_chatlists_getLeaveChatlistSuggestions req = new TLMethod_chatlists_getLeaveChatlistSuggestions();
+            req.chatlist = new TLGen_InputChatlist();
             req.chatlist.filter_id = filterId;
             fragment.getConnectionsManager().sendRequest(req, (res, err) -> AndroidUtilities.runOnUIThread(() -> {
                 if (fragment.getParentActivity() == null) {
@@ -135,7 +150,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                     ArrayList<Long> suggestions = new ArrayList<>();
                     try {
                         for (int i = 0; i < vector.objects.size(); ++i) {
-                            TLRPC.Peer peer = (TLRPC.Peer) vector.objects.get(i);
+                            TLGen_Peer peer = (TLGen_Peer) vector.objects.get(i);
                             suggestions.add(DialogObject.getPeerDialogId(peer));
                         }
                     } catch (Exception ignore) {
@@ -165,7 +180,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             fragment.showDialog(alertDialog);
             TextView button = (TextView) alertDialog.getButton(DialogInterface.BUTTON_POSITIVE);
             if (button != null) {
-                button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                ThemeBind.textColor(button, Theme.key_text_RedBold);
             }
         } else {
             showDeleteAlert.run();
@@ -201,8 +216,8 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
 
             for (int i = 0; i < selectedPeers.size(); ++i) {
                 long did = selectedPeers.get(i);
-                TLRPC.Peer peer = fragment.getMessagesController().getPeer(did);
-                if (peer instanceof TLRPC.TL_peerChat || peer instanceof TLRPC.TL_peerChannel) {
+                TLGen_Peer peer = fragment.getMessagesController().getPeer(did);
+                if (peer instanceof TLGen_Peer_peerChat || peer instanceof TLGen_Peer_peerChannel) {
                     peers.add(peer);
                 }
             }
@@ -212,9 +227,9 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 if (selectedPeers.contains(did)) {
                     continue;
                 }
-                TLRPC.Peer peer = fragment.getMessagesController().getPeer(did);
-                if (peer instanceof TLRPC.TL_peerChat || peer instanceof TLRPC.TL_peerChannel) {
-                    TLRPC.Chat chat = fragment.getMessagesController().getChat(-did);
+                TLGen_Peer peer = fragment.getMessagesController().getPeer(did);
+                if (peer instanceof TLGen_Peer_peerChat || peer instanceof TLGen_Peer_peerChannel) {
+                    TLGen_Chat chat = fragment.getMessagesController().getChat(-did);
                     if (chat == null || !ChatObject.isNotInChat(chat)) {
                         peers.add(peer);
                     }
@@ -225,7 +240,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         init();
     }
 
-    public FolderBottomSheet(BaseFragment fragment, int filterId, TL_chatlists.TL_chatlists_chatlistUpdates updates) {
+    public FolderBottomSheet(BaseFragment fragment, int filterId, TLGen_chatlists_ChatlistUpdates updates) {
         super(fragment, false, false);
 
         this.filterId = filterId;
@@ -246,21 +261,21 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         init();
     }
 
-    public FolderBottomSheet(BaseFragment fragment, String slug, TL_chatlists.chatlist_ChatlistInvite invite) {
+    public FolderBottomSheet(BaseFragment fragment, String slug, TLGen_chatlists_ChatlistInvite invite) {
         super(fragment, false, false);
 
         this.slug = slug;
         this.invite = invite;
 
         selectedPeers.clear();
-        if (invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
-            TL_chatlists.TL_chatlists_chatlistInvite chatlistInvite = (TL_chatlists.TL_chatlists_chatlistInvite) invite;
+        if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
+            TLGen_chatlists_ChatlistInvite_chatlistInvite chatlistInvite = (TLGen_chatlists_ChatlistInvite_chatlistInvite) invite;
             title = chatlistInvite.title.text;
             titleEntities = chatlistInvite.title.entities;
             titleNoanimate = chatlistInvite.title_noanimate;
             peers = chatlistInvite.peers;
-        } else if (invite instanceof TL_chatlists.TL_chatlists_chatlistInviteAlready) {
-            TL_chatlists.TL_chatlists_chatlistInviteAlready inv = (TL_chatlists.TL_chatlists_chatlistInviteAlready) invite;
+        } else if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInviteAlready) {
+            TLGen_chatlists_ChatlistInvite_chatlistInviteAlready inv = (TLGen_chatlists_ChatlistInvite_chatlistInviteAlready) invite;
             peers = inv.missing_peers;
             alreadyPeers = inv.already_peers;
             this.filterId = inv.filter_id;
@@ -287,18 +302,18 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
 
         if (peers != null) {
             for (int i = 0; i < peers.size(); ++i) {
-                TLRPC.Peer peer = peers.get(i);
+                TLGen_Peer peer = peers.get(i);
                 if (peer == null) {
                     continue;
                 }
                 boolean joined = false;
                 long did = 0;
-                if (peer instanceof TLRPC.TL_peerUser) {
+                if (peer instanceof TLGen_Peer_peerUser) {
                     did = peer.user_id;
-                } else if (peer instanceof TLRPC.TL_peerChat) {
+                } else if (peer instanceof TLGen_Peer_peerChat) {
                     did = -peer.chat_id;
                     joined = !ChatObject.isNotInChat(getBaseFragment().getMessagesController().getChat(-did));
-                } else if (peer instanceof TLRPC.TL_peerChannel) {
+                } else if (peer instanceof TLGen_Peer_peerChannel) {
                     did = -peer.channel_id;
                     joined = !ChatObject.isNotInChat(getBaseFragment().getMessagesController().getChat(-did));
                 }
@@ -342,7 +357,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         containerView.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 16, 10, 16, 10));
 
         buttonShadow = new View(getContext());
-        buttonShadow.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        ThemeBind.backgroundColor(buttonShadow, Theme.key_windowBackgroundGray);
         containerView.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL, 6, 0, 6, 68));
         recyclerListView.setPadding(dp(6), 0, dp(6), dp(button != null ? 68 : 0));
 
@@ -371,13 +386,13 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             return;
         }
 
-        if (selectedPeers.isEmpty() && invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
+        if (selectedPeers.isEmpty() && invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
             AndroidUtilities.shakeViewSpring(button, shiftDp = -shiftDp);
             BotWebViewVibrationEffect.APP_ERROR.vibrate();
             return;
         }
 
-        final ArrayList<TLRPC.InputPeer> inputPeers = new ArrayList<>();
+        final ArrayList<TLGen_InputPeer> inputPeers = new ArrayList<>();
         for (int i = 0; i < peers.size(); ++i) {
             long did = DialogObject.getPeerDialogId(peers.get(i));
             if (selectedPeers.contains(did)) {
@@ -386,34 +401,34 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         }
 
         final Utilities.Callback<Integer> after;
-        TLObject reqObject;
+        TLMethod<?> reqObject;
         if (deleting) {
-            TL_chatlists.TL_chatlists_leaveChatlist req = new TL_chatlists.TL_chatlists_leaveChatlist();
-            req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
+            TLMethod_chatlists_leaveChatlist req = new TLMethod_chatlists_leaveChatlist();
+            req.chatlist = new TLGen_InputChatlist();
             req.chatlist.filter_id = filterId;
             req.peers.addAll(inputPeers);
             reqObject = req;
         } else if (updates != null) {
             if (inputPeers.isEmpty()) {
-                TL_chatlists.TL_chatlists_hideChatlistUpdates req = new TL_chatlists.TL_chatlists_hideChatlistUpdates();
-                req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
+                TLMethod_chatlists_hideChatlistUpdates req = new TLMethod_chatlists_hideChatlistUpdates();
+                req.chatlist = new TLGen_InputChatlist();
                 req.chatlist.filter_id = filterId;
                 getBaseFragment().getConnectionsManager().sendRequest(req, null);
                 getBaseFragment().getMessagesController().invalidateChatlistFolderUpdate(filterId);
                 dismiss();
                 return;
             }
-            TL_chatlists.TL_chatlists_joinChatlistUpdates req = new TL_chatlists.TL_chatlists_joinChatlistUpdates();
-            req.chatlist = new TL_chatlists.TL_inputChatlistDialogFilter();
+            TLMethod_chatlists_joinChatlistUpdates req = new TLMethod_chatlists_joinChatlistUpdates();
+            req.chatlist = new TLGen_InputChatlist();
             req.chatlist.filter_id = filterId;
             req.peers.addAll(inputPeers);
             reqObject = req;
         } else {
-            if (invite instanceof TL_chatlists.TL_chatlists_chatlistInviteAlready && inputPeers.isEmpty()) {
+            if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInviteAlready && inputPeers.isEmpty()) {
                 dismiss();
                 return;
             }
-            TL_chatlists.TL_chatlists_joinChatlistInvite req = new TL_chatlists.TL_chatlists_joinChatlistInvite();
+            TLMethod_chatlists_joinChatlistInvite req = new TLMethod_chatlists_joinChatlistInvite();
             req.slug = slug;
             req.peers.addAll(inputPeers);
             reqObject = req;
@@ -472,7 +487,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             }
         } else if (parentLayout != null) {
             final Utilities.Callback<BaseFragment> bulletin = (fragment) -> {
-                if (updates != null || invite instanceof TL_chatlists.TL_chatlists_chatlistInviteAlready) {
+                if (updates != null || invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInviteAlready) {
                     BulletinFactory.of(fragment)
                         .createSimpleBulletin(
                             R.raw.folder_in,
@@ -533,7 +548,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
 
             boolean hasNewChatsInArchived = false;
             for (int i = 0; i < inputPeers.size(); ++i) {
-                TLRPC.InputPeer peer = inputPeers.get(i);
+                TLGen_InputPeer peer = inputPeers.get(i);
                 long did = DialogObject.getPeerDialogId(peer);
                 if (!alreadyJoined.contains(did)) {
                     hasNewChatsInArchived = true;
@@ -554,24 +569,24 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 reqId = -1;
                 if (FilterCreateActivity.processErrors(err, getBaseFragment(), BulletinFactory.of(getBaseFragment())) && res != null) {
                     int foundFilterId = -1;
-                    if (res instanceof TLRPC.Updates) {
-                        ArrayList<TLRPC.Update> updates = ((TLRPC.Updates) res).updates;
+                    if (res instanceof TLGen_Updates) {
+                        ArrayList<TLGen_Update> updates = ((TLGen_Updates) res).updates;
                         if (!updates.isEmpty()) {
                             for (int i = 0; i < updates.size(); ++i) {
-                                if (updates.get(i) instanceof TL_update.TL_updateDialogFilter) {
-                                    TL_update.TL_updateDialogFilter upd = (TL_update.TL_updateDialogFilter) updates.get(i);
+                                if (updates.get(i) instanceof TLGen_Update_updateDialogFilter) {
+                                    TLGen_Update_updateDialogFilter upd = (TLGen_Update_updateDialogFilter) updates.get(i);
                                     foundFilterId = upd.id;
                                     break;
                                 }
                             }
-                        } else if (((TLRPC.Updates) res).update instanceof TL_update.TL_updateDialogFilter) {
-                            TL_update.TL_updateDialogFilter upd = (TL_update.TL_updateDialogFilter) ((TLRPC.Updates) res).update;
+                        } else if (((TLGen_Updates) res).update instanceof TLGen_Update_updateDialogFilter) {
+                            TLGen_Update_updateDialogFilter upd = (TLGen_Update_updateDialogFilter) ((TLGen_Updates) res).update;
                             foundFilterId = upd.id;
                         }
                     }
                     final int newFilterId = foundFilterId;
 
-                    if (invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
+                    if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
                         getBaseFragment().getMessagesController().loadRemoteFilters(true, success -> {
                             FolderBottomSheet.this.success = success;
                             dismiss();
@@ -635,7 +650,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                             array.add(getBaseFragment().getMessagesController().getUser(did));
                             text = "beep boop.";
                         } else {
-                            TLRPC.Chat chat = getBaseFragment().getMessagesController().getChat(-did);
+                            TLGen_Chat chat = getBaseFragment().getMessagesController().getChat(-did);
                             if (ChatObject.isChannelAndNotMegaGroup(chat)) {
                                 text = getString(R.string.FolderLinkAlreadySubscribed);
                             } else {
@@ -671,7 +686,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 button.setText(count > 0 ? getString(R.string.FolderLinkButtonRemoveChats) : getString(R.string.FolderLinkButtonRemove), animated);
             } else if (peers == null || peers.isEmpty()) {
                 button.setText(getString(R.string.OK), animated);
-            } else if (invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
+            } else if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
                 CharSequence title = this.title;
                 title = Emoji.replaceEmoji(title, button.getTextPaint().getFontMetricsInt(), false);
                 title = MessageObject.replaceAnimatedEmoji(title, titleEntities, button.getTextPaint().getFontMetricsInt());
@@ -681,7 +696,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 button.setText(count > 0 ? formatPluralString("FolderLinkButtonJoinPlural", count) : getString(R.string.FolderLinkButtonNone), animated);
             }
             button.setCount(count, animated);
-            if (invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
+            if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
                 button.setEnabled(!selectedPeers.isEmpty());
             }
         }
@@ -690,7 +705,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         }
     }
 
-    private static class Button extends FrameLayout {
+    private static class Button extends FrameLayout implements Theme.Colorable {
         Paint paint;
         AnimatedTextView.AnimatedTextDrawable text;
         AnimatedTextView.AnimatedTextDrawable countText;
@@ -939,13 +954,50 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             info.setClassName("android.widget.Button");
             info.setContentDescription(text.getText() + (lastCount > 0 ? ", " + formatPluralString("Chats", lastCount) : ""));
         }
-    }
+    
+        private int lastButtonColor;
+    
+        private boolean lastButtonDark = Theme.isCurrentThemeDark();
+
+        @Override
+        public void updateColors() {
+            if (paint == null || text == null) {
+                return;
+            }
+            final int color = Theme.getColor(Theme.key_featuredStickers_addButton);
+            if (color != lastButtonColor || lastButtonDark != Theme.isCurrentThemeDark()) { // the ripple shade depends on dark / light
+                lastButtonColor = color;
+                lastButtonDark = Theme.isCurrentThemeDark();
+                if (rippleView != null) {
+                    rippleView.setBackground(Theme.AdaptiveRipple.rect(color, 8));
+                }
+                if (background != null) {
+                    background.getPaint().setColor(color);
+                    background.invalidateSelf();
+                }
+            }
+            paint.setColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            text.setTextColor(Theme.getColor(Theme.key_featuredStickers_buttonText));
+            updateCountTextColor();
+            invalidate();
+        }
+
+        private void updateCountTextColor() {
+            try {
+                if (countText != null) {
+                    countText.setTextColor(Theme.getColor(Theme.key_featuredStickers_addButton));
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+}
 
     @Override
     protected CharSequence getTitle() {
         if (deleting) {
             return getString(R.string.FolderLinkTitleRemove);
-        } else if (invite instanceof TL_chatlists.TL_chatlists_chatlistInvite) {
+        } else if (invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInvite) {
             return getString(R.string.FolderLinkTitleAdd);
         } else if (peers == null || peers.isEmpty()) {
             return getString(R.string.FolderLinkTitleAlready);
@@ -974,17 +1026,17 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
                 View view = null;
                 if (viewType == VIEW_TYPE_TITLE) {
-                    view = titleCell = new TitleCell(getContext(), invite instanceof TL_chatlists.TL_chatlists_chatlistInviteAlready || updates != null, escapedTitle, titleEntities, titleNoanimate);
+                    view = titleCell = new TitleCell(getContext(), invite instanceof TLGen_chatlists_ChatlistInvite_chatlistInviteAlready || updates != null, escapedTitle, titleEntities, titleNoanimate);
                 } else if (viewType == VIEW_TYPE_HINT) {
                     view = new TextInfoPrivacyCell(getContext());
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundGray);
                 } else if (viewType == VIEW_TYPE_USER) {
                     GroupCreateUserCell userCell = new GroupCreateUserCell(getContext(), 1, 0, false);
-                    userCell.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(userCell, Theme.key_windowBackgroundWhite);
                     view = userCell;
                 } else if (viewType == VIEW_TYPE_HEADER) {
                     view = new HeaderCell(getContext());
-                    view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
                 }
                 return new RecyclerListView.Holder(view);
             }
@@ -994,7 +1046,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 final int viewType = holder.getItemViewType();
                 if (viewType == VIEW_TYPE_USER) {
                     GroupCreateUserCell userCell = (GroupCreateUserCell) holder.itemView;
-                    TLRPC.Peer peer = null;
+                    TLGen_Peer peer = null;
                     if (position >= usersStartRow && position <= usersEndRow) {
                         peer = peers != null ? peers.get(position - usersStartRow) : null;
                     } else if (position >= alreadyUsersStartRow && position <= alreadyUsersEndRow) {
@@ -1005,9 +1057,9 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                     String name = null, status = null;
                     long did = 0;
                     if (peer != null) {
-                        if (peer instanceof TLRPC.TL_peerUser) {
+                        if (peer instanceof TLGen_Peer_peerUser) {
                             did = peer.user_id;
-                            TLRPC.User user = getBaseFragment().getMessagesController().getUser(peer.user_id);
+                            TLGen_User user = getBaseFragment().getMessagesController().getUser(peer.user_id);
                             object = user;
                             name = UserObject.getUserName(user);
                             if (user != null && user.bot) {
@@ -1015,16 +1067,16 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                             } else {
                                 status = getString(R.string.FilterInviteUser);
                             }
-                        } else if (peer instanceof TLRPC.TL_peerChat) {
+                        } else if (peer instanceof TLGen_Peer_peerChat) {
                             did = -peer.chat_id;
                             object = getBaseFragment().getMessagesController().getChat(peer.chat_id);
-                        } else if (peer instanceof TLRPC.TL_peerChannel) {
+                        } else if (peer instanceof TLGen_Peer_peerChannel) {
                             did = -peer.channel_id;
                             object = getBaseFragment().getMessagesController().getChat(peer.channel_id);
                         }
                     }
-                    if (object instanceof TLRPC.Chat) {
-                        TLRPC.Chat chat = (TLRPC.Chat) object;
+                    if (object instanceof TLGen_Chat) {
+                        TLGen_Chat chat = (TLGen_Chat) object;
                         name = chat.title;
                         if (chat.participants_count != 0) {
                             if (ChatObject.isChannelAndNotMegaGroup(chat)) {
@@ -1101,14 +1153,14 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             textView = new AnimatedTextView(context, true, true, false);
             textView.setTextSize(dp(15));
             textView.setTypeface(AndroidUtilities.bold());
-            textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlueHeader);
             textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
             addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 20, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.BOTTOM, 21, 15, 21, 2));
 
             actionTextView = new AnimatedTextView(context, true, true, true);
             actionTextView.setAnimationProperties(.45f, 0, 250, CubicBezierInterpolator.EASE_OUT_QUINT);
             actionTextView.setTextSize(dp(15));
-            actionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
+            ThemeBind.textColor(actionTextView, Theme.key_windowBackgroundWhiteBlueHeader);
             actionTextView.setGravity(LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT);
             addView(actionTextView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 20, (LocaleController.isRTL ? Gravity.LEFT : Gravity.RIGHT) | Gravity.BOTTOM, 21, 15, 21, 2));
 
@@ -1144,7 +1196,18 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
         }
     }
 
-    private class TitleCell extends FrameLayout {
+    private class TitleCell extends FrameLayout implements Theme.Colorable {
+
+        @Override
+        public void updateColors() {
+            try {
+                if (titleTextView != null) {
+                    titleTextView.setEmojiColor(Theme.getColor(Theme.key_featuredStickers_addButton, resourcesProvider));
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
 
         private boolean already;
         private CharSequence title;
@@ -1164,7 +1227,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             addView(preview, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 44, Gravity.TOP | Gravity.FILL_HORIZONTAL, 0, 17.33f, 0, 0));
 
             titleTextView = new AnimatedEmojiSpan.TextViewEmojis(context);
-            titleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(titleTextView, Theme.key_windowBackgroundWhiteBlackText);
             titleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
             titleTextView.setTypeface(AndroidUtilities.bold());
             titleTextView.setGravity(Gravity.CENTER);
@@ -1177,7 +1240,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             addView(titleTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP, 32, 78.3f, 32, 0));
 
             subtitleTextView = new AnimatedEmojiSpan.TextViewEmojis(context);
-            subtitleTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(subtitleTextView, Theme.key_windowBackgroundWhiteBlackText);
             subtitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             subtitleTextView.setLines(2);
             subtitleTextView.setGravity(Gravity.CENTER);
@@ -1214,7 +1277,7 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
             );
         }
 
-        private class FoldersPreview extends View {
+        private class FoldersPreview extends View implements Theme.Colorable {
 
             TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
             TextPaint selectedTextPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -1428,7 +1491,35 @@ public class FolderBottomSheet extends BottomSheetWithRecyclerListView {
                 countText.setText(count > 0 ? "+" + count : "", animated);
                 invalidate();
             }
-        }
+        
+            @Override
+            public void updateColors() {
+                if (paint == null || selectedTextPaint == null || selectedPaint == null) {
+                    return;
+                }
+                paint.setColor(Theme.multAlpha(Theme.getColor(Theme.key_profile_tabText), .8f));
+                selectedTextPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText2));
+                selectedPaint.setColor(Theme.getColor(Theme.key_featuredStickers_unread));
+                updateTextColors();
+                invalidate();
+            }
+
+            private void updateTextColors() {
+                try {
+                    if (countText != null) {
+                        countText.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+                    }
+                    final int textColor = Theme.multAlpha(Theme.getColor(Theme.key_profile_tabText), .8f);
+                    if (leftFolder2 != null) leftFolder2.setColor(textColor);
+                    if (leftFolder != null) leftFolder.setColor(textColor);
+                    if (middleFolder != null) middleFolder.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText2));
+                    if (rightFolder != null) rightFolder.setColor(textColor);
+                    if (rightFolder2 != null) rightFolder2.setColor(textColor);
+                } catch (Exception e) {
+                    FileLog.e(e);
+                }
+            }
+}
     }
 
     private void updateHeaderCell(boolean animated) {

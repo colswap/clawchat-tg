@@ -37,6 +37,7 @@ import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.collection.LongSparseArray;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -56,12 +57,13 @@ import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Adapters.SearchAdapterHelper;
 import org.telegram.ui.Cells.CheckBoxCell;
@@ -69,6 +71,7 @@ import org.telegram.ui.Cells.GraySectionCell;
 import org.telegram.ui.Cells.GroupCreateSectionCell;
 import org.telegram.ui.Cells.GroupCreateUserCell;
 import org.telegram.ui.Cells.TextCell;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.Bulletin;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ColoredImageSpan;
@@ -86,7 +89,7 @@ import org.telegram.ui.Components.TypefaceSpan;
 import org.telegram.ui.Components.blur3.DownscaleScrollableNoiseSuppressor;
 import org.telegram.ui.Components.blur3.ViewGroupPartRenderer;
 import org.telegram.ui.Components.blur3.capture.IBlur3Capture;
-import org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceRenderNode;
+import org.telegram.utils.glass.source.GlassSourceRenderNode;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
@@ -126,7 +129,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     private final long chatId;
     private final long channelId;
-    private TLRPC.ChatFull info;
+    private TLGen_ChatFull info;
 
     private LongSparseArray<TLObject> ignoreUsers;
 
@@ -163,9 +166,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     }
 
     public interface ContactsAddActivityDelegate {
-        void didSelectUsers(ArrayList<TLRPC.User> users, int fwdCount);
+        void didSelectUsers(ArrayList<TLGen_User> users, int fwdCount);
 
-        default void needAddBot(TLRPC.User user) {
+        default void needAddBot(TLGen_User user) {
 
         }
     }
@@ -240,14 +243,14 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         if (isAlwaysShare || isNeverShare || addToGroup) {
             maxCount = 0;
         } else if (isCall) {
-            maxCount = getMessagesController().conferenceCallSizeLimit - 1;
+            maxCount = getMessagesController().config.conferenceCallSizeLimit.get() - 1;
         } else {
             maxCount = chatType == ChatObject.CHAT_TYPE_CHAT ? getMessagesController().maxMegagroupCount : getMessagesController().maxBroadcastCount;
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             scrollableViewNoiseSuppressor = new DownscaleScrollableNoiseSuppressor();
-            iBlur3SourceGlassFrosted = new BlurredBackgroundSourceRenderNode(null);
+            iBlur3SourceGlassFrosted = new GlassSourceRenderNode(null);
         } else {
             scrollableViewNoiseSuppressor = null;
             iBlur3SourceGlassFrosted = null;
@@ -256,9 +259,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @Override
     public boolean onFragmentCreate() {
-        getNotificationCenter().addObserver(this, NotificationCenter.contactsDidLoad);
-        getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
-        getNotificationCenter().addObserver(this, NotificationCenter.chatDidCreated);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.contactsDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatDidCreated);
 
         getUserConfig().loadGlobalTTl();
         return super.onFragmentCreate();
@@ -508,8 +511,6 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         emptyView.showProgress(true, false);
         emptyView.title.setText(getString(R.string.NoResult));
 
-        contentView.addView(emptyView);
-
         layoutManager = new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false);
         listView = new RecyclerListView(context);
         listView.setFastScrollEnabled(RecyclerListView.FastScroll.LETTER_TYPE);
@@ -520,6 +521,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         listView.setClipToPadding(false);
         listView.setVerticalScrollbarPosition(LocaleController.isRTL ? View.SCROLLBAR_POSITION_LEFT : View.SCROLLBAR_POSITION_RIGHT);
         contentView.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, Gravity.FILL, 0, -ADDITIONAL_LIST_HEIGHT_DP, 0,  -ADDITIONAL_LIST_HEIGHT_DP));
+        contentView.addView(emptyView);
         listView.setOnItemClickListener((view, position) -> {
             if (position == adapter.createCallLinkRow) {
                 CallLogActivity.createCallLink(context, currentAccount, resourceProvider, this::finishFragment);
@@ -554,10 +556,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 Object object = cell.getObject();
                 long id;
-                if (object instanceof TLRPC.User) {
-                    id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    id = -((TLRPC.Chat) object).id;
+                if (object instanceof TLGen_User) {
+                    id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    id = -((TLGen_Chat) object).id;
                 } else {
                     return;
                 }
@@ -583,8 +585,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                         showDialog(builder.create());
                         return;
                     }
-                    if (object instanceof TLRPC.User) {
-                        TLRPC.User user = (TLRPC.User) object;
+                    if (object instanceof TLGen_User) {
+                        TLGen_User user = (TLGen_User) object;
                         if (addToGroup && user.bot) {
                             if (channelId == 0 && user.bot_nochats) {
                                 try {
@@ -595,7 +597,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                                 return;
                             }
                             if (channelId != 0) {
-                                TLRPC.Chat chat = getMessagesController().getChat(channelId);
+                                TLGen_Chat chat = getMessagesController().getChat(channelId);
                                 AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                                 if (ChatObject.canAddAdmins(chat)) {
                                     builder.setTitle(getString(R.string.AddBotAdminAlert));
@@ -616,8 +618,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                             }
                         }
                         getMessagesController().putUser(user, !searching);
-                    } else if (object instanceof TLRPC.Chat) {
-                        TLRPC.Chat chat = (TLRPC.Chat) object;
+                    } else if (object instanceof TLGen_Chat) {
+                        TLGen_Chat chat = (TLGen_Chat) object;
                         getMessagesController().putChat(chat, !searching);
                     }
                     GroupCreateSpan span = new GroupCreateSpan(searchField.editText.getContext(), object);
@@ -694,7 +696,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
             };
             View buttonShadow = new View(context);
-            buttonShadow.setBackgroundColor(Theme.getColor(Theme.key_divider, resourceProvider));
+            ThemeBind.backgroundColor(buttonShadow, Theme.key_divider, resourceProvider);
             buttonsContainer.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.TOP | Gravity.FILL_HORIZONTAL, 0, 0, 0, 0));
 
             LinearLayout buttonsLayout = new LinearLayout(context);
@@ -766,7 +768,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     private void drawBlurRect(Canvas canvas, RectF rect, Paint paint) {
         canvas.drawRect(rect, paint);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
+        if (!SharedConfig.chatBlurEnabled() || iBlur3SourceGlassFrosted == null) {
             return;
         }
 
@@ -877,7 +879,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         ignoreUsers = users;
     }
 
-    public void setInfo(TLRPC.ChatFull chatFull) {
+    public void setInfo(TLGen_ChatFull chatFull) {
         info = chatFull;
     }
 
@@ -889,10 +891,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 GroupCreateUserCell cell = (GroupCreateUserCell) child;
                 Object object = cell.getObject();
                 long id;
-                if (object instanceof TLRPC.User) {
-                    id = ((TLRPC.User) object).id;
-                } else if (object instanceof TLRPC.Chat) {
-                    id = -((TLRPC.Chat) object).id;
+                if (object instanceof TLGen_User) {
+                    id = ((TLGen_User) object).id;
+                } else if (object instanceof TLGen_Chat) {
+                    id = -((TLGen_Chat) object).id;
                 } else if (object instanceof String && "premium".equalsIgnoreCase((String) object)) {
                     cell.setChecked(selectedPremium != null, true);
                     cell.setCheckBoxEnabled(true);
@@ -931,9 +933,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     }
 
     private void onAddToGroupDone(int count) {
-        ArrayList<TLRPC.User> result = new ArrayList<>();
+        ArrayList<TLGen_User> result = new ArrayList<>();
         for (int a = 0; a < selectedContacts.size(); a++) {
-            TLRPC.User user = getMessagesController().getUser(selectedContacts.keyAt(a));
+            TLGen_User user = getMessagesController().getUser(selectedContacts.keyAt(a));
             result.add(user);
         }
         if (delegate2 != null) {
@@ -1010,7 +1012,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             StringBuilder stringBuilder = new StringBuilder();
             for (int a = 0; a < selectedContacts.size(); a++) {
                 long uid = selectedContacts.keyAt(a);
-                TLRPC.User user = getMessagesController().getUser(uid);
+                TLGen_User user = getMessagesController().getUser(uid);
                 if (user == null) {
                     continue;
                 }
@@ -1019,7 +1021,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 }
                 stringBuilder.append("**").append(ContactsController.formatName(user.first_name, user.last_name)).append("**");
             }
-            TLRPC.Chat chat = getMessagesController().getChat(chatId != 0 ? chatId : channelId);
+            TLGen_Chat chat = getMessagesController().getChat(chatId != 0 ? chatId : channelId);
             if (selectedContacts.size() > 5) {
                 SpannableStringBuilder spannableStringBuilder = new SpannableStringBuilder(AndroidUtilities.replaceTags(LocaleController.formatPluralString("AddManyMembersAlertNamesText", selectedContacts.size(), chat == null ? "" : chat.title)));
                 String countString = String.format("%d", selectedContacts.size());
@@ -1039,7 +1041,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 cells[0].setBackground(Theme.getSelectorDrawable(false));
                 cells[0].setMultiline(true);
                 if (selectedContacts.size() == 1) {
-                    TLRPC.User user = getMessagesController().getUser(selectedContacts.keyAt(0));
+                    TLGen_User user = getMessagesController().getUser(selectedContacts.keyAt(0));
                     cells[0].setText(AndroidUtilities.replaceTags(LocaleController.formatString(R.string.AddOneMemberForwardMessages, UserObject.getFirstName(user))), "", true, false);
                 } else {
                     cells[0].setText(getString(R.string.AddMembersForwardMessages), "", true, false);
@@ -1055,9 +1057,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             showDialog(builder.create());
         } else {
             if (chatType == ChatObject.CHAT_TYPE_CHANNEL) {
-                ArrayList<TLRPC.InputUser> result = new ArrayList<>();
+                ArrayList<TLGen_InputUser> result = new ArrayList<>();
                 for (int a = 0; a < selectedContacts.size(); a++) {
-                    TLRPC.InputUser user = getMessagesController().getInputUser(getMessagesController().getUser(selectedContacts.keyAt(a)));
+                    TLGen_InputUser user = getMessagesController().getInputUser(getMessagesController().getUser(selectedContacts.keyAt(a)));
                     if (user != null) {
                         result.add(user);
                     }
@@ -1146,11 +1148,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     public static class Comparator implements java.util.Comparator<TLObject> {
         private static String getName(TLObject object) {
-            if (object instanceof TLRPC.User) {
-                TLRPC.User user = (TLRPC.User) object;
+            if (object instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) object;
                 return ContactsController.formatName(user.first_name, user.last_name);
-            } else if (object instanceof TLRPC.Chat) {
-                TLRPC.Chat chat = (TLRPC.Chat) object;
+            } else if (object instanceof TLGen_Chat) {
+                TLGen_Chat chat = (TLGen_Chat) object;
                 return chat.title;
             }
             return "";
@@ -1190,9 +1192,9 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             context = ctx;
 
             final HashSet<Long> addedContacts = new HashSet<>();
-            ArrayList<TLRPC.TL_contact> arrayList = getContactsController().contacts;
+            ArrayList<TLGen_Contact> arrayList = getContactsController().contacts;
             for (int a = 0; a < arrayList.size(); a++) {
-                TLRPC.User user = getMessagesController().getUser(arrayList.get(a).user_id);
+                TLGen_User user = getMessagesController().getUser(arrayList.get(a).user_id);
                 if (user == null || user.self || user.deleted) {
                     continue;
                 }
@@ -1200,14 +1202,14 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 addedContacts.add(user.id);
             }
             if (isNeverShare || isAlwaysShare || isCall) {
-                ArrayList<TLRPC.Dialog> dialogs = getMessagesController().getAllDialogs();
+                ArrayList<TLGen_Dialog> dialogs = getMessagesController().getAllDialogs();
                 if (isCall) {
                     for (int a = 0, N = dialogs.size(); a < N; a++) {
-                        TLRPC.Dialog dialog = dialogs.get(a);
+                        TLGen_Dialog dialog = dialogs.get(a);
                         if (!DialogObject.isUserDialog(dialog.id) || addedContacts.contains(dialog.id)) {
                             continue;
                         }
-                        TLRPC.User user = getMessagesController().getUser(dialog.id);
+                        TLGen_User user = getMessagesController().getUser(dialog.id);
                         if (user == null || UserObject.isDeleted(user) || UserObject.isUserSelf(user) || UserObject.isBot(user) || UserObject.isService(dialog.id) || MessagesController.isSupportUser(user)) {
                             continue;
                         }
@@ -1216,11 +1218,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                     }
                 } else {
                     for (int a = 0, N = dialogs.size(); a < N; a++) {
-                        TLRPC.Dialog dialog = dialogs.get(a);
+                        TLGen_Dialog dialog = dialogs.get(a);
                         if (!DialogObject.isChatDialog(dialog.id)) {
                             continue;
                         }
-                        TLRPC.Chat chat = getMessagesController().getChat(-dialog.id);
+                        TLGen_Chat chat = getMessagesController().getChat(-dialog.id);
                         if (chat == null || chat.migrated_to != null || ChatObject.isChannel(chat) && !chat.megagroup) {
                             continue;
                         }
@@ -1271,12 +1273,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             String lastName;
             if (object instanceof Letter) {
                 return ((Letter) object).letter;
-            } else if (object instanceof TLRPC.User) {
-                TLRPC.User user = (TLRPC.User) object;
+            } else if (object instanceof TLGen_User) {
+                TLGen_User user = (TLGen_User) object;
                 firstName = user.first_name;
                 lastName = user.last_name;
             } else {
-                TLRPC.Chat chat = (TLRPC.Chat) object;
+                TLGen_Chat chat = (TLGen_Chat) object;
                 firstName = chat.title;
                 lastName = "";
             }
@@ -1333,10 +1335,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                 count += contacts.size();
                 if (addToGroup) {
                     if (chatId != 0) {
-                        TLRPC.Chat chat = getMessagesController().getChat(chatId);
+                        TLGen_Chat chat = getMessagesController().getChat(chatId);
                         inviteViaLink = ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_INVITE) ? 1 : 0;
                     } else if (channelId != 0) {
-                        TLRPC.Chat chat = getMessagesController().getChat(channelId);
+                        TLGen_Chat chat = getMessagesController().getChat(channelId);
                         inviteViaLink = ChatObject.canUserDoAdminAction(chat, ChatObject.ACTION_INVITE) && !ChatObject.isPublic(chat) ? 2 : 0;
                     } else {
                         inviteViaLink = 0;
@@ -1436,10 +1438,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                         }
                         if (object != null) {
                             String objectUserName;
-                            if (object instanceof TLRPC.User) {
-                                objectUserName = ((TLRPC.User) object).username;
-                            } else if (object instanceof TLRPC.Chat) {
-                                objectUserName = ChatObject.getPublicUsername((TLRPC.Chat) object);
+                            if (object instanceof TLGen_User) {
+                                objectUserName = ((TLGen_User) object).username;
+                            } else if (object instanceof TLGen_Chat) {
+                                objectUserName = ChatObject.getPublicUsername((TLGen_Chat) object);
                             } else {
                                 return;
                             }
@@ -1468,7 +1470,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                                         } else {
                                             index++;
                                         }
-                                        spannableStringBuilder.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_windowBackgroundWhiteBlueText4)), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                        spannableStringBuilder.setSpan(new ForegroundColorSpanThemable(Theme.key_windowBackgroundWhiteBlueText4), index, index + len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                                     }
                                     username = spannableStringBuilder;
                                 } catch (Exception e) {
@@ -1490,10 +1492,10 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                     }
                     cell.setObject(object, name, username);
                     long id;
-                    if (object instanceof TLRPC.User) {
-                        id = ((TLRPC.User) object).id;
-                    } else if (object instanceof TLRPC.Chat) {
-                        id = -((TLRPC.Chat) object).id;
+                    if (object instanceof TLGen_User) {
+                        id = ((TLGen_User) object).id;
+                    } else if (object instanceof TLGen_Chat) {
+                        id = -((TLGen_Chat) object).id;
                     } else {
                         id = 0;
                     }
@@ -1575,8 +1577,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
             if (ignoreUsers != null && holder.itemView instanceof GroupCreateUserCell) {
                 GroupCreateUserCell cell = (GroupCreateUserCell) holder.itemView;
                 Object object = cell.getObject();
-                if (object instanceof TLRPC.User) {
-                    TLRPC.User user = (TLRPC.User) object;
+                if (object instanceof TLGen_User) {
+                    TLGen_User user = (TLGen_User) object;
                     return ignoreUsers.indexOfKey(user.id) < 0;
                 }
             }
@@ -1623,12 +1625,12 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
                             String name;
                             String username;
 
-                            if (object instanceof TLRPC.User) {
-                                TLRPC.User user = (TLRPC.User) object;
+                            if (object instanceof TLGen_User) {
+                                TLGen_User user = (TLGen_User) object;
                                 name = ContactsController.formatName(user.first_name, user.last_name).toLowerCase();
                                 username = UserObject.getPublicUsername(user);
-                            } else if (object instanceof TLRPC.Chat) {
-                                TLRPC.Chat chat = (TLRPC.Chat) object;
+                            } else if (object instanceof TLGen_Chat) {
+                                TLGen_Chat chat = (TLGen_Chat) object;
                                 name = chat.title;
                                 username = ChatObject.getPublicUsername(chat);
                             } else {
@@ -1649,11 +1651,11 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
                                 if (found != 0) {
                                     if (found == 1) {
-                                        if (object instanceof TLRPC.User) {
-                                            TLRPC.User user = (TLRPC.User) object;
+                                        if (object instanceof TLGen_User) {
+                                            TLGen_User user = (TLGen_User) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(user.first_name, user.last_name, q));
-                                        } else if (object instanceof TLRPC.Chat) {
-                                            TLRPC.Chat chat = (TLRPC.Chat) object;
+                                        } else if (object instanceof TLGen_Chat) {
+                                            TLGen_Chat chat = (TLGen_Chat) object;
                                             resultArrayNames.add(AndroidUtilities.generateSearchName(chat.title, null, q));
                                         }
                                     } else {
@@ -1692,68 +1694,29 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (listView != null) {
-                int count = listView.getChildCount();
-                for (int a = 0; a < count; a++) {
-                    View child = listView.getChildAt(a);
-                    if (child instanceof GroupCreateUserCell) {
-                        ((GroupCreateUserCell) child).update(0);
-                    }
-                }
-            }
-            if (searchField != null) {
-                searchField.updateColors();
-            }
-            if (floatingButton != null) {
-                floatingButton.updateColors();
-            }
-        };
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
 
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
 
         themeDescriptions.add(new ThemeDescription(spansContainer, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_windowBackgroundWhite));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollActive));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollInactive));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_FASTSCROLL, null, null, null, null, Theme.key_fastScrollText));
 
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
 
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_emptyListPlaceholder));
         themeDescriptions.add(new ThemeDescription(emptyView, ThemeDescription.FLAG_PROGRESSBAR, null, null, null, null, Theme.key_progressCircle));
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{GroupCreateSectionCell.class}, null, null, null, Theme.key_graySection));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GroupCreateSectionCell.class}, new String[]{"drawable"}, null, null, null, Theme.key_groupcreate_sectionShadow));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateSectionCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
 
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"textView"}, null, null, null, Theme.key_groupcreate_sectionText));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkbox));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxDisabled));
         themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR, new Class[]{GroupCreateUserCell.class}, new String[]{"checkBox"}, null, null, null, Theme.key_checkboxCheck));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_TEXTCOLOR | ThemeDescription.FLAG_CHECKTAG, new Class[]{GroupCreateUserCell.class}, new String[]{"statusTextView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{GroupCreateUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
 
         themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanBackground));
-        themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanText));
         themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_groupcreate_spanDelete));
-        themeDescriptions.add(new ThemeDescription(spansContainer.getSpansContainer(), 0, new Class[]{GroupCreateSpan.class}, null, null, null, Theme.key_avatar_backgroundBlue));
 
         themeDescriptions.add(new ThemeDescription(emptyView.title, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
         themeDescriptions.add(new ThemeDescription(emptyView.subtitle, ThemeDescription.FLAG_TEXTCOLOR, null, null, null, null, Theme.key_windowBackgroundWhiteGrayText));
@@ -1765,7 +1728,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
         return themeDescriptions;
     }
 
-    private static class Letter extends TLRPC.TL_contact {
+    private static class Letter extends TLGen_Contact {
         public final String letter;
         public Letter(String letter) {
             this.letter = letter;
@@ -1820,7 +1783,8 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
     @NonNull
     private WindowInsetsCompat onApplyWindowInsets(@NonNull View v, @NonNull WindowInsetsCompat insets) {
-        navigationBarHeight = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
+        final Insets systemInsets = AndroidUtilities.getDefaultWindowInsets(insets, false);
+        navigationBarHeight = systemInsets.bottom;
         if (buttonsContainer != null) {
             buttonsContainer.setPadding(0, 0, 0, navigationBarHeight);
         }
@@ -1889,7 +1853,7 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
     /* Blur */
 
     private final @Nullable DownscaleScrollableNoiseSuppressor scrollableViewNoiseSuppressor;
-    private final @Nullable BlurredBackgroundSourceRenderNode iBlur3SourceGlassFrosted;
+    private final @Nullable GlassSourceRenderNode iBlur3SourceGlassFrosted;
 
     private IBlur3Capture iBlur3Capture;
     private boolean iBlur3Invalidated;
@@ -1919,5 +1883,74 @@ public class GroupCreateActivity extends BaseFragment implements NotificationCen
 
         scrollableViewNoiseSuppressor.setupRenderNodes(iBlur3Positions, buttonsContainer != null && animatorCallButtonsVisible.getFloatValue() > 0 ? 2 : 1);
         scrollableViewNoiseSuppressor.invalidateResultRenderNodes(iBlur3Capture, fragmentView.getMeasuredWidth(), fragmentView.getMeasuredHeight());
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            cellDelegateThemeColors();
+            updateThemeColorsExtra();
+    
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void updateThemeColorsExtra() {
+        try {
+            if (listView != null) {
+                listView.updateFastScrollColors();
+                if (listView.getFastScroll() != null) {
+                    listView.getFastScroll().invalidate();
+                }
+            }
+            if (spansContainer != null && spansContainer.getSpansContainer() != null) {
+                final ViewGroup container = spansContainer.getSpansContainer();
+                for (int a = 0; a < container.getChildCount(); a++) {
+                    final View child = container.getChildAt(a);
+                    if (child instanceof GroupCreateSpan) {
+                        child.invalidate();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+        if (searchField != null) {
+            searchField.updateColors();
+        }
+        if (floatingButton != null) {
+            floatingButton.updateColors();
+        }
+    }
+
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_groupcreate_spanText);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText);
+        keys.add(Theme.key_windowBackgroundWhiteBlueText);
+        keys.add(Theme.key_groupcreate_sectionText);
+        keys.add(Theme.key_groupcreate_sectionShadow);
+        keys.add(Theme.key_graySection);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
+        keys.add(Theme.key_windowBackgroundWhite);
     }
 }

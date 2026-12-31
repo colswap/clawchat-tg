@@ -47,11 +47,13 @@ import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 
 import java.io.File;
@@ -69,6 +71,27 @@ public class PhonebookShareAlert extends BottomSheet {
     private TextView buttonTextView;
 
     private BaseFragment parentFragment;
+
+    private void updateButtonTextColor() {
+        if (buttonTextView == null) {
+            return;
+        }
+        final int color = getThemedColor(Theme.key_featuredStickers_buttonText);
+        final int textColor = buttonTextView.isEnabled() ? color : (color & 0x7fffffff);
+        if (buttonTextView.getCurrentTextColor() != textColor) {
+            buttonTextView.setTextColor(textColor);
+        }
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            updateButtonTextColor();
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     private boolean inLayout;
 
@@ -91,7 +114,7 @@ public class PhonebookShareAlert extends BottomSheet {
 
     private ArrayList<AndroidUtilities.VcardItem> other = new ArrayList<>();
     private ArrayList<AndroidUtilities.VcardItem> phones = new ArrayList<>();
-    private TLRPC.User currentUser;
+    private TLGen_User currentUser;
 
     public class UserCell extends LinearLayout {
 
@@ -122,7 +145,7 @@ public class PhonebookShareAlert extends BottomSheet {
             TextView textView = new TextView(context);
             textView.setTypeface(AndroidUtilities.bold());
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
-            textView.setTextColor(getThemedColor(Theme.key_dialogTextBlack));
+            ThemeBind.textColor(textView, Theme.key_dialogTextBlack, PhonebookShareAlert.this.resourcesProvider);
             textView.setSingleLine(true);
             textView.setEllipsize(TextUtils.TruncateAt.END);
             textView.setText(ContactsController.formatName(currentUser.first_name, currentUser.last_name));
@@ -131,7 +154,7 @@ public class PhonebookShareAlert extends BottomSheet {
             if (status != null) {
                 textView = new TextView(context);
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-                textView.setTextColor(getThemedColor(Theme.key_dialogTextGray3));
+                ThemeBind.textColor(textView, Theme.key_dialogTextGray3, PhonebookShareAlert.this.resourcesProvider);
                 textView.setSingleLine(true);
                 textView.setEllipsize(TextUtils.TruncateAt.END);
                 textView.setText(status);
@@ -152,7 +175,7 @@ public class PhonebookShareAlert extends BottomSheet {
             super(context);
 
             textView = new TextView(context);
-            textView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteBlackText));
+            ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, PhonebookShareAlert.this.resourcesProvider);
             textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             textView.setSingleLine(false);
             textView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
@@ -160,7 +183,7 @@ public class PhonebookShareAlert extends BottomSheet {
             addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? (isImport ? 17 : 64) : 72, 10, LocaleController.isRTL ? 72 : (isImport ? 17 : 64), 0));
 
             valueTextView = new TextView(context);
-            valueTextView.setTextColor(getThemedColor(Theme.key_windowBackgroundWhiteGrayText2));
+            ThemeBind.textColor(valueTextView, Theme.key_windowBackgroundWhiteGrayText2, PhonebookShareAlert.this.resourcesProvider);
             valueTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
             valueTextView.setLines(1);
             valueTextView.setMaxLines(1);
@@ -170,7 +193,7 @@ public class PhonebookShareAlert extends BottomSheet {
 
             imageView = new ImageView(context);
             imageView.setScaleType(ImageView.ScaleType.CENTER);
-            imageView.setColorFilter(new PorterDuffColorFilter(getThemedColor(Theme.key_windowBackgroundWhiteGrayIcon), PorterDuff.Mode.MULTIPLY));
+            ThemeBind.colorFilter(imageView, Theme.key_windowBackgroundWhiteGrayIcon, PhonebookShareAlert.this.resourcesProvider, PorterDuff.Mode.MULTIPLY);
             addView(imageView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, LocaleController.isRTL ? 0 : 20, 20, LocaleController.isRTL ? 20 : 0, 0));
 
             if (!isImport) {
@@ -239,25 +262,25 @@ public class PhonebookShareAlert extends BottomSheet {
         }
     }
 
-    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLRPC.User user, Uri uri, File file, String firstName, String lastName) {
+    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLGen_User user, Uri uri, File file, String firstName, String lastName) {
         this(parent, contact, user, uri, file, null, firstName, lastName);
     }
 
-    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLRPC.User user, Uri uri, File file, String phone, String firstName, String lastName) {
+    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLGen_User user, Uri uri, File file, String phone, String firstName, String lastName) {
         this(parent, contact, user, uri, file, phone, firstName, lastName, null);
     }
 
-    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLRPC.User user, Uri uri, File file, String firstName, String lastName, Theme.ResourcesProvider resourcesProvider) {
+    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLGen_User user, Uri uri, File file, String firstName, String lastName, Theme.ResourcesProvider resourcesProvider) {
         this(parent, contact, user, uri, file, null, firstName, lastName, resourcesProvider);
     }
 
-    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLRPC.User user, Uri uri, File file, String phone, String firstName, String lastName, Theme.ResourcesProvider resourcesProvider) {
+    public PhonebookShareAlert(BaseFragment parent, ContactsController.Contact contact, TLGen_User user, Uri uri, File file, String phone, String firstName, String lastName, Theme.ResourcesProvider resourcesProvider) {
         super(parent.getParentActivity(), false, resourcesProvider);
 
         String name = ContactsController.formatName(firstName, lastName);
-        ArrayList<TLRPC.User> result = null;
+        ArrayList<TLGen_User> result = null;
         ArrayList<AndroidUtilities.VcardItem> items = new ArrayList<>();
-        ArrayList<TLRPC.RestrictionReason> vcard = null;
+        ArrayList<TLGen_RestrictionReason> vcard = null;
         if (uri != null) {
             result = AndroidUtilities.loadVCardFromStream(uri, currentAccount, false, items, name);
         } else if (file != null) {
@@ -303,7 +326,7 @@ public class PhonebookShareAlert extends BottomSheet {
                 }
             }
             if (!result.isEmpty()) {
-                TLRPC.User u = result.get(0);
+                TLGen_User u = result.get(0);
                 vcard = u.restriction_reason;
                 if (TextUtils.isEmpty(firstName)) {
                     firstName = u.first_name;
@@ -540,9 +563,8 @@ public class PhonebookShareAlert extends BottomSheet {
                                     break;
                                 }
                             }
-                            int color = getThemedColor(Theme.key_featuredStickers_buttonText);
                             buttonTextView.setEnabled(hasChecked);
-                            buttonTextView.setTextColor(hasChecked ? color : (color & 0x7fffffff));
+                            updateButtonTextColor();
                         }
                         TextCheckBoxCell cell = (TextCheckBoxCell) view;
                         cell.setChecked(item.checked);
@@ -595,11 +617,11 @@ public class PhonebookShareAlert extends BottomSheet {
                 containerView.invalidate();
             }
         };
-        actionBar.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
+        ThemeBind.backgroundColor(actionBar, Theme.key_dialogBackground, resourcesProvider);
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setItemsColor(getThemedColor(Theme.key_dialogTextBlack), false);
-        actionBar.setItemsBackgroundColor(getThemedColor(Theme.key_dialogButtonSelector), false);
-        actionBar.setTitleColor(getThemedColor(Theme.key_dialogTextBlack));
+        ThemeBind.actionBarItemsColor(actionBar, Theme.key_dialogTextBlack, resourcesProvider, false);
+        ThemeBind.actionBarItemsBackgroundColor(actionBar, Theme.key_dialogButtonSelector, resourcesProvider, false);
+        ThemeBind.actionBarTitleColor(actionBar, Theme.key_dialogTextBlack, resourcesProvider);
         actionBar.setOccupyStatusBar(false);
         actionBar.setAlpha(0.0f);
         if (isImport) {
@@ -619,18 +641,18 @@ public class PhonebookShareAlert extends BottomSheet {
 
         actionBarShadow = new View(context);
         actionBarShadow.setAlpha(0.0f);
-        actionBarShadow.setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(actionBarShadow, Theme.key_dialogShadowLine, resourcesProvider);
         containerView.addView(actionBarShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1));
 
         shadow = new View(context);
-        shadow.setBackgroundColor(getThemedColor(Theme.key_dialogShadowLine));
+        ThemeBind.backgroundColor(shadow, Theme.key_dialogShadowLine, resourcesProvider);
         shadow.setAlpha(0.0f);
         containerView.addView(shadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1, Gravity.BOTTOM | Gravity.LEFT, 0, 0, 0, 77));
 
         buttonTextView = new TextView(context);
         buttonTextView.setPadding(AndroidUtilities.dp(34), 0, AndroidUtilities.dp(34), 0);
         buttonTextView.setGravity(Gravity.CENTER);
-        buttonTextView.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText));
+        buttonTextView.setTextColor(getThemedColor(Theme.key_featuredStickers_buttonText)); // state color (enabled), re-applied in onThemeColorsChanged()
         buttonTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         if (isImport) {
             buttonTextView.setText(LocaleController.getString(R.string.AddContactPhonebookTitle));
@@ -638,7 +660,7 @@ public class PhonebookShareAlert extends BottomSheet {
             buttonTextView.setText(LocaleController.getString(R.string.ShareContactTitle));
         }
         buttonTextView.setTypeface(AndroidUtilities.bold());
-        buttonTextView.setBackground(Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), getThemedColor(Theme.key_featuredStickers_addButton), getThemedColor(Theme.key_featuredStickers_addButtonPressed)));
+        ThemeBind.selectorBackground(buttonTextView, Theme.createSimpleSelectorRoundRectDrawable(AndroidUtilities.dp(8), getThemedColor(Theme.key_featuredStickers_addButton), getThemedColor(Theme.key_featuredStickers_addButtonPressed)), ThemeBind.of(Theme.key_featuredStickers_addButton), ThemeBind.of(Theme.key_featuredStickers_addButtonPressed), resourcesProvider);
         frameLayout.addView(buttonTextView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.LEFT | Gravity.BOTTOM, 14, 14, 14, 14));
         buttonTextView.setOnClickListener(v -> {
             if (isImport) {
@@ -920,7 +942,7 @@ public class PhonebookShareAlert extends BottomSheet {
                         }
                     }
                     currentUser.restriction_reason.clear();
-                    TLRPC.RestrictionReason reason = new TLRPC.RestrictionReason();
+                    TLGen_RestrictionReason reason = new TLGen_RestrictionReason();
                     reason.text = builder.toString();
                     reason.reason = "";
                     reason.platform = "";

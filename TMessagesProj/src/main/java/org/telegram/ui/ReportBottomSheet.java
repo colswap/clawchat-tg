@@ -5,6 +5,7 @@ import static org.telegram.messenger.AndroidUtilities.dp;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
 import android.graphics.Path;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -21,6 +22,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.DialogObject;
 import org.telegram.messenger.LocaleController;
@@ -30,13 +32,14 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.Utilities;
 import org.telegram.messenger.browser.Browser;
 import org.telegram.tgnet.ConnectionsManager;
-import org.telegram.tgnet.TLObject;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.TLMethod;
 import org.telegram.tgnet.tl.TL_stories;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BackDrawable;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Cells.EditTextCell;
 import org.telegram.ui.Cells.HeaderCell;
 import org.telegram.ui.Components.AnimatedFloat;
@@ -54,7 +57,6 @@ import org.telegram.ui.Components.ViewPagerFixed;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 
 public class ReportBottomSheet extends BottomSheet {
@@ -63,6 +65,27 @@ public class ReportBottomSheet extends BottomSheet {
     private static final int PAGE_TYPE_OPTIONS = 0;
     private static final int PAGE_TYPE_SUB_OPTIONS = 1;
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private int fixedNavBarColor;
+
+    @Override
+    public void onThemeColorsChanged() {
+        super.onThemeColorsChanged();
+        try {
+            final int color = Theme.getColor(Theme.key_dialogBackground, resourcesProvider);
+            if (backgroundPaint.getColor() != color) {
+                backgroundPaint.setColor(color);
+                if (containerView != null) {
+                    containerView.invalidate();
+                }
+            }
+            if (navBarColorKey < 0 && navBarColor == fixedNavBarColor && color != navBarColor) {
+                fixedNavBarColor = navBarColor = color;
+                setOverlayNavBarColor(color);
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
     private final boolean sponsored;
     private final boolean stories;
     private final boolean ephemeral;
@@ -115,7 +138,8 @@ public class ReportBottomSheet extends BottomSheet {
         this.sponsoredId = sponsoredId;
         this.dialogId = dialogId;
         backgroundPaint.setColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
-        fixNavigationBar(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+        fixNavigationBarKey(Theme.key_dialogBackground);
+        fixedNavBarColor = navBarColor;
         smoothKeyboardAnimationEnabled = true;
         smoothKeyboardByBottom = true;
         containerView = new ContainerView(context);
@@ -172,14 +196,14 @@ public class ReportBottomSheet extends BottomSheet {
 
         if (messageIds == null && sponsoredId == null) {
             if (sponsored) {
-                setReportChooseOption((TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) null);
+                setReportChooseOption((TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) null);
             } else {
-                setReportChooseOption((TLRPC.TL_reportResultChooseOption) null);
+                setReportChooseOption((TLGen_ReportResult_reportResultChooseOption) null);
             }
         }
     }
 
-    private ReportBottomSheet setReportChooseOption(TLRPC.TL_channels_sponsoredMessageReportResultChooseOption chooseOption) {
+    private ReportBottomSheet setReportChooseOption(TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption chooseOption) {
         View[] viewPages = viewPager.getViewPages();
         if (viewPages[0] instanceof Page) {
             ((Page) viewPages[0]).bind(PAGE_TYPE_OPTIONS);
@@ -191,7 +215,7 @@ public class ReportBottomSheet extends BottomSheet {
         return this;
     }
 
-    private ReportBottomSheet setReportChooseOption(TLRPC.TL_reportResultChooseOption chooseOption) {
+    private ReportBottomSheet setReportChooseOption(TLGen_ReportResult_reportResultChooseOption chooseOption) {
         View[] viewPages = viewPager.getViewPages();
         if (viewPages[0] instanceof Page) {
             ((Page) viewPages[0]).bind(PAGE_TYPE_OPTIONS);
@@ -203,7 +227,7 @@ public class ReportBottomSheet extends BottomSheet {
         return this;
     }
 
-    private ReportBottomSheet setReportChooseOption(TLRPC.TL_reportResultAddComment chooseOption) {
+    private ReportBottomSheet setReportChooseOption(TLGen_ReportResult_reportResultAddComment chooseOption) {
         View[] viewPages = viewPager.getViewPages();
         if (viewPages[0] instanceof Page) {
             ((Page) viewPages[0]).bind(PAGE_TYPE_OPTIONS);
@@ -245,14 +269,14 @@ public class ReportBottomSheet extends BottomSheet {
     }
 
     private void submitOption(final CharSequence optionText, final byte[] option, final String comment) {
-        TLObject request;
+        TLMethod<?> request;
         if (sponsored) {
-            TLRPC.TL_messages_reportSponsoredMessage req = new TLRPC.TL_messages_reportSponsoredMessage();
+            TLMethod_messages_reportSponsoredMessage req = new TLMethod_messages_reportSponsoredMessage();
             req.random_id = sponsoredId;
             req.option = option;
             request = req;
         } else if (stories) {
-            TL_stories.TL_stories_report req = new TL_stories.TL_stories_report();
+            TLMethod_stories_report req = new TLMethod_stories_report();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (messageIds != null) {
                 req.id.addAll(messageIds);
@@ -261,7 +285,7 @@ public class ReportBottomSheet extends BottomSheet {
             req.option = option;
             request = req;
         } else if (ephemeral) {
-            TLRPC.TL_ephemeral_reportMessage req = new TLRPC.TL_ephemeral_reportMessage();
+            TLMethod_ephemeral_reportMessage req = new TLMethod_ephemeral_reportMessage();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (messageIds != null && !messageIds.isEmpty()) {
                 req.id = messageIds.get(0);
@@ -270,7 +294,7 @@ public class ReportBottomSheet extends BottomSheet {
             req.option = option;
             request = req;
         } else {
-            TLRPC.TL_messages_report req = new TLRPC.TL_messages_report();
+            TLMethod_messages_report req = new TLMethod_messages_report();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (messageIds != null) {
                 req.id.addAll(messageIds);
@@ -289,34 +313,34 @@ public class ReportBottomSheet extends BottomSheet {
                 }
                 if (response != null) {
                     if (
-                        response instanceof TLRPC.TL_channels_sponsoredMessageReportResultChooseOption ||
-                        response instanceof TLRPC.TL_reportResultChooseOption ||
-                        response instanceof TLRPC.TL_reportResultAddComment
+                        response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption ||
+                        response instanceof TLGen_ReportResult_reportResultChooseOption ||
+                        response instanceof TLGen_ReportResult_reportResultAddComment
                     ) {
                         int nextPosition = viewPager.currentPosition + 1;
                         viewPager.scrollToPosition(nextPosition);
                         Page nextPage = (Page) viewPager.getViewPages()[1];
                         if (nextPage != null) {
-                            if (response instanceof TLRPC.TL_reportResultChooseOption) {
-                                nextPage.setOption((TLRPC.TL_reportResultChooseOption) response);
-                            } else if (response instanceof TLRPC.TL_reportResultAddComment) {
-                                nextPage.setOption((TLRPC.TL_reportResultAddComment) response);
-                            } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) {
-                                nextPage.setOption((TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) response);
+                            if (response instanceof TLGen_ReportResult_reportResultChooseOption) {
+                                nextPage.setOption((TLGen_ReportResult_reportResultChooseOption) response);
+                            } else if (response instanceof TLGen_ReportResult_reportResultAddComment) {
+                                nextPage.setOption((TLGen_ReportResult_reportResultAddComment) response);
+                            } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) {
+                                nextPage.setOption((TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) response);
                             }
                             if (optionText != null) {
                                 nextPage.setHeaderText(optionText);
                             }
                         }
-                    } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultAdsHidden) {
+                    } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultAdsHidden) {
                         MessagesController.getInstance(currentAccount).disableAds(false);
                         if (listener != null) {
                             listener.onHidden();
                             dismiss();
                         }
                     } else if (
-                        response instanceof TLRPC.TL_channels_sponsoredMessageReportResultReported ||
-                        response instanceof TLRPC.TL_reportResultReported
+                        response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultReported ||
+                        response instanceof TLGen_ReportResult_reportResultReported
                     ) {
                         if (listener != null) {
                             listener.onReported();
@@ -411,12 +435,23 @@ public class ReportBottomSheet extends BottomSheet {
         }
     }
 
-    private class Page extends FrameLayout {
+    private class Page extends FrameLayout implements Theme.Colorable {
         int pageType;
 
-        TLRPC.TL_channels_sponsoredMessageReportResultChooseOption sponsoredOption;
-        TLRPC.TL_reportResultChooseOption option;
-        TLRPC.TL_reportResultAddComment commentOption;
+        @Override
+        public void updateColors() {
+            try {
+                if (headerView != null && headerView.backDrawable != null) {
+                    headerView.backDrawable.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
+                }
+            } catch (Exception e) {
+                FileLog.e(e);
+            }
+        }
+
+        TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption sponsoredOption;
+        TLGen_ReportResult_reportResultChooseOption option;
+        TLGen_ReportResult_reportResultAddComment commentOption;
 
         private final FrameLayout contentView;
         private final UniversalRecyclerView listView;
@@ -446,7 +481,7 @@ public class ReportBottomSheet extends BottomSheet {
                 headerView.setText(LocaleController.getString(R.string.Report2));
             }
             headerView.backDrawable.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText, resourcesProvider));
-            headerView.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+            ThemeBind.backgroundColor(headerView, Theme.key_dialogBackground, resourcesProvider);
             addView(headerView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.FILL_HORIZONTAL));
 
             listView = new UniversalRecyclerView(context, currentAccount, 0, true, this::fillItems, this::onClick, null, resourcesProvider);
@@ -499,21 +534,21 @@ public class ReportBottomSheet extends BottomSheet {
             }
         }
 
-        public void setOption(TLRPC.TL_channels_sponsoredMessageReportResultChooseOption option) {
+        public void setOption(TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption option) {
             this.sponsoredOption = option;
             this.option = null;
             this.commentOption = null;
             listView.adapter.update(false);
         }
 
-        public void setOption(TLRPC.TL_reportResultChooseOption option) {
+        public void setOption(TLGen_ReportResult_reportResultChooseOption option) {
             this.sponsoredOption = null;
             this.option = option;
             this.commentOption = null;
             listView.adapter.update(false);
         }
 
-        public void setOption(TLRPC.TL_reportResultAddComment option) {
+        public void setOption(TLGen_ReportResult_reportResultAddComment option) {
             this.sponsoredOption = null;
             this.option = null;
             this.commentOption = option;
@@ -558,7 +593,7 @@ public class ReportBottomSheet extends BottomSheet {
                     } else if (option != null) {
                         headerCell.setText(option.title);
                     }
-                    headerCell.setBackgroundColor(getThemedColor(Theme.key_dialogBackground));
+                    ThemeBind.backgroundColor(headerCell, Theme.key_dialogBackground, ReportBottomSheet.this.resourcesProvider);
                     UItem headerItem = UItem.asCustom(headerCell);
                     headerItem.id = -2;
                     items.add(headerItem);
@@ -617,11 +652,11 @@ public class ReportBottomSheet extends BottomSheet {
                         button.setText(LocaleController.getString(R.string.Report2Send), false);
 
                         buttonContainer = new FrameLayout(getContext());
-                        buttonContainer.setBackgroundColor(Theme.getColor(Theme.key_dialogBackground, resourcesProvider));
+                        ThemeBind.backgroundColor(buttonContainer, Theme.key_dialogBackground, resourcesProvider);
                         buttonContainer.addView(button, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 48, Gravity.FILL, 12, 12, 12, 12));
 
                         View buttonShadow = new View(getContext());
-                        buttonShadow.setBackgroundColor(Theme.getColor(Theme.key_divider, resourcesProvider));
+                        ThemeBind.backgroundColor(buttonShadow, Theme.key_divider, resourcesProvider);
                         buttonContainer.addView(buttonShadow, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 1f / AndroidUtilities.density, Gravity.TOP));
                     }
                     button.setEnabled(commentOption.optional || !TextUtils.isEmpty(editTextCell.getText()));
@@ -640,15 +675,17 @@ public class ReportBottomSheet extends BottomSheet {
 
                 if (sponsored && pageType == PAGE_TYPE_OPTIONS) {
                     FrameLayout frameLayout = new FrameLayout(getContext());
-                    Drawable shadowDrawable = Theme.getThemedDrawable(getContext(), R.drawable.greydivider, Theme.getColor(Theme.key_windowBackgroundGrayShadow, resourcesProvider));
-                    Drawable background = new ColorDrawable(getThemedColor(Theme.key_windowBackgroundGray));
+                    Drawable shadowDrawable = getContext().getResources().getDrawable(R.drawable.greydivider).mutate();
+                    ThemeBind.drawableColorFilter(frameLayout, shadowDrawable, Theme.key_windowBackgroundGrayShadow, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+                    Drawable background = new ColorDrawable(0xFFFFFFFF);
+                    ThemeBind.drawableColorFilter(frameLayout, background, Theme.key_windowBackgroundGray, resourcesProvider, PorterDuff.Mode.SRC_IN);
                     CombinedDrawable combinedDrawable = new CombinedDrawable(background, shadowDrawable, 0, 0);
                     combinedDrawable.setFullsize(true);
                     frameLayout.setBackground(combinedDrawable);
                     LinkSpanDrawable.LinksTextView textView = new LinkSpanDrawable.LinksTextView(getContext());
                     textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
                     textView.setText(AndroidUtilities.replaceLinks(LocaleController.getString(R.string.ReportAdLearnMore), resourcesProvider));
-                    textView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider));
+                    ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteGrayText3, resourcesProvider);
                     textView.setGravity(Gravity.CENTER);
                     frameLayout.addView(textView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER, 16, 16, 16, 16));
                     UItem bottomItem = UItem.asCustom(frameLayout);
@@ -671,12 +708,12 @@ public class ReportBottomSheet extends BottomSheet {
         private void onClick(UItem item, View view, int position, float x, float y) {
             if (item.viewType == UniversalAdapter.VIEW_TYPE_RIGHT_ICON_TEXT) {
                 if (sponsoredOption != null) {
-                    TLRPC.TL_sponsoredMessageReportOption clickedOption = sponsoredOption.options.get(item.id);
+                    TLGen_SponsoredMessageReportOption clickedOption = sponsoredOption.options.get(item.id);
                     if (clickedOption != null) {
                         submitOption(clickedOption.text, clickedOption.option, null);
                     }
                 } else if (option != null) {
-                    TLRPC.TL_messageReportOption clickedOption = option.options.get(item.id);
+                    TLGen_MessageReportOption clickedOption = option.options.get(item.id);
                     if (clickedOption != null) {
                         submitOption(clickedOption.text, clickedOption.option, null);
                     }
@@ -706,7 +743,7 @@ public class ReportBottomSheet extends BottomSheet {
                 textView.setTypeface(AndroidUtilities.bold());
                 textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
                 textView.setGravity(LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT);
-                textView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+                ThemeBind.textColor(textView, Theme.key_dialogTextBlack, resourcesProvider);
                 addView(textView);
 
                 btnBack = new ImageView(context);
@@ -755,7 +792,16 @@ public class ReportBottomSheet extends BottomSheet {
         Context context,
         long dialogId
     ) {
-        open(currentAccount, context, dialogId, false, false, new ArrayList<>(), null, null, new byte[]{}, null, null);
+        openChat(currentAccount, context, null, dialogId);
+    }
+
+    public static void openChat(
+        int currentAccount,
+        Context context,
+        BulletinFactory bulletinFactory,
+        long dialogId
+    ) {
+        open(currentAccount, context, dialogId, false, false, new ArrayList<>(), bulletinFactory, null, new byte[]{}, null, null);
     }
 
     public static void openChat(
@@ -838,16 +884,16 @@ public class ReportBottomSheet extends BottomSheet {
     ) {
         if (context == null || messageIds == null) return;
         final boolean[] done = new boolean[] { false };
-        final TLObject request;
+        final TLMethod<TLGen_ReportResult> request;
         if (stories) {
-            TL_stories.TL_stories_report req = new TL_stories.TL_stories_report();
+            TLMethod_stories_report req = new TLMethod_stories_report();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             req.id.addAll(messageIds);
             req.option = option;
             req.message = TextUtils.isEmpty(message) ? "" : message;
             request = req;
         } else if (ephemeral) {
-            TLRPC.TL_ephemeral_reportMessage req = new TLRPC.TL_ephemeral_reportMessage();
+            TLMethod_ephemeral_reportMessage req = new TLMethod_ephemeral_reportMessage();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             if (!messageIds.isEmpty()) {
                 req.id = messageIds.get(0);
@@ -856,76 +902,72 @@ public class ReportBottomSheet extends BottomSheet {
             req.option = option;
             request = req;
         } else {
-            TLRPC.TL_messages_report req = new TLRPC.TL_messages_report();
+            TLMethod_messages_report req = new TLMethod_messages_report();
             req.peer = MessagesController.getInstance(currentAccount).getInputPeer(dialogId);
             req.id.addAll(messageIds);
             req.option = option;
             req.message = TextUtils.isEmpty(message) ? "" : message;
             request = req;
         }
-        ConnectionsManager.getInstance(currentAccount).sendRequest(request, (response, error) -> {
-            if (response != null) {
-                if (response instanceof TLRPC.TL_reportResultChooseOption || response instanceof TLRPC.TL_reportResultAddComment) {
-                    AndroidUtilities.runOnUIThread(() -> {
-                        final ReportBottomSheet sheet = new ReportBottomSheet(context, resourceProvider, stories, ephemeral, dialogId, messageIds);
-                        if (response instanceof TLRPC.TL_reportResultChooseOption) {
-                            sheet.setReportChooseOption((TLRPC.TL_reportResultChooseOption) response);
-                        } else if (response instanceof TLRPC.TL_reportResultAddComment) {
-                            sheet.setReportChooseOption((TLRPC.TL_reportResultAddComment) response);
-                        }
-                        sheet.setListener(new ReportBottomSheet.Listener() {
-                            @Override
-                            public void onReported() {
-                                if (!done[0] && whenDone != null) {
-                                    done[0] = true;
-                                    whenDone.run(true);
-                                }
-                                AndroidUtilities.runOnUIThread(() -> {
-                                    if (LaunchActivity.getSafeLastFragment() == null) return;
-                                    final BulletinFactory bf = bulletinFactory == null ? BulletinFactory.of(LaunchActivity.getSafeLastFragment()) : bulletinFactory;
-                                    if (bf == null) return;
-                                    bf
-                                        .createSimpleBulletin(
-                                            R.raw.msg_antispam,
-                                            LocaleController.getString(R.string.ReportChatSent),
-                                            LocaleController.getString(R.string.Reported2)
-                                        )
-                                        .setDuration(Bulletin.DURATION_PROLONG)
-                                        .show();
-                                }, 200);
-                            }
-                        });
-                        sheet.setOnDismissListener(() -> {
-                            if (!done[0] && whenDone != null) {
-                                done[0] = true;
-                                whenDone.run(false);
-                            }
-                        });
-                        sheet.show();
-                    });
-                } else if (response instanceof TLRPC.TL_reportResultReported) {
-                    AndroidUtilities.runOnUIThread(() -> {
+        ConnectionsManager.getInstance(currentAccount).sendRequestTyped(request, AndroidUtilities::runOnUIThread, (response, error) -> {
+            if (response instanceof TLGen_ReportResult_reportResultChooseOption || response instanceof TLGen_ReportResult_reportResultAddComment) {
+                final ReportBottomSheet sheet = new ReportBottomSheet(context, resourceProvider, stories, ephemeral, dialogId, messageIds);
+                if (response instanceof TLGen_ReportResult_reportResultChooseOption) {
+                    sheet.setReportChooseOption((TLGen_ReportResult_reportResultChooseOption) response);
+                } else if (response instanceof TLGen_ReportResult_reportResultAddComment) {
+                    sheet.setReportChooseOption((TLGen_ReportResult_reportResultAddComment) response);
+                }
+                sheet.setListener(new ReportBottomSheet.Listener() {
+                    @Override
+                    public void onReported() {
                         if (!done[0] && whenDone != null) {
                             done[0] = true;
                             whenDone.run(true);
                         }
-                        Runnable showToast = () -> {
-                            BaseFragment fragment = LaunchActivity.getSafeLastFragment();
-                            if (fragment == null) return;
-                            final BulletinFactory bf = BulletinFactory.of(fragment);
+                        AndroidUtilities.runOnUIThread(() -> {
+                            if (LaunchActivity.getSafeLastFragment() == null) return;
+                            final BulletinFactory bf = bulletinFactory == null ? BulletinFactory.of(LaunchActivity.getSafeLastFragment()) : bulletinFactory;
                             if (bf == null) return;
                             bf
                                 .createSimpleBulletin(
-                                        R.raw.msg_antispam,
-                                        LocaleController.getString(R.string.ReportChatSent),
-                                        LocaleController.getString(R.string.Reported2)
+                                    R.raw.msg_antispam,
+                                    LocaleController.getString(R.string.ReportChatSent),
+                                    LocaleController.getString(R.string.Reported2)
                                 )
                                 .setDuration(Bulletin.DURATION_PROLONG)
                                 .show();
-                        };
-                        AndroidUtilities.runOnUIThread(showToast, 220);
-                    }, 200);
-                }
+                        }, 200);
+                    }
+                });
+                sheet.setOnDismissListener(() -> {
+                    if (!done[0] && whenDone != null) {
+                        done[0] = true;
+                        whenDone.run(false);
+                    }
+                });
+                sheet.show();
+            } else if (response instanceof TLGen_ReportResult_reportResultReported || true) {
+                AndroidUtilities.runOnUIThread(() -> {
+                    if (!done[0] && whenDone != null) {
+                        done[0] = true;
+                        whenDone.run(true);
+                    }
+                    Runnable showToast = () -> {
+                        BaseFragment fragment = LaunchActivity.getSafeLastFragment();
+                        if (fragment == null) return;
+                        final BulletinFactory bf = BulletinFactory.of(fragment);
+                        if (bf == null) return;
+                        bf
+                            .createSimpleBulletin(
+                                    R.raw.msg_antispam,
+                                    LocaleController.getString(R.string.ReportChatSent),
+                                    LocaleController.getString(R.string.Reported2)
+                            )
+                            .setDuration(Bulletin.DURATION_PROLONG)
+                            .show();
+                    };
+                    AndroidUtilities.runOnUIThread(showToast, 220);
+                }, 200);
             }
         });
     }
@@ -941,14 +983,14 @@ public class ReportBottomSheet extends BottomSheet {
         final long dialogId = fragment.getDialogId();
         if (context == null) return;
 
-        TLRPC.TL_messages_reportSponsoredMessage req = new TLRPC.TL_messages_reportSponsoredMessage();
+        TLMethod_messages_reportSponsoredMessage req = new TLMethod_messages_reportSponsoredMessage();
         final byte[] sponsoredId = req.random_id = message.sponsoredId;
         req.option = new byte[]{};
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (response != null) {
-                if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) {
+                if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.TL_channels_sponsoredMessageReportResultChooseOption result = (TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) response;
+                        TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption result = (TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) response;
                         new ReportBottomSheet(context, resourceProvider, dialogId, sponsoredId)
                             .setReportChooseOption(result)
                             .setListener(new ReportBottomSheet.Listener() {
@@ -989,7 +1031,7 @@ public class ReportBottomSheet extends BottomSheet {
                             })
                             .show();
                     });
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultReported) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultReported) {
                     AndroidUtilities.runOnUIThread(() -> {
                         BulletinFactory.of(fragment)
                             .createAdReportedBulletin(
@@ -1005,7 +1047,7 @@ public class ReportBottomSheet extends BottomSheet {
                         fragment.removeFromSponsored(message);
                         fragment.removeMessageWithThanos(message);
                     }, 200);
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultAdsHidden) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultAdsHidden) {
                     AndroidUtilities.runOnUIThread(() -> {
                         BulletinFactory.of(fragment)
                             .createAdReportedBulletin(LocaleController.getString(R.string.AdHidden))
@@ -1040,7 +1082,7 @@ public class ReportBottomSheet extends BottomSheet {
         Context context,
         long dialogId,
 
-        TLRPC.TL_sponsoredMessage ad,
+        TLGen_SponsoredMessage ad,
         BulletinFactory bulletinFactory,
         Theme.ResourcesProvider resourceProvider,
 
@@ -1053,14 +1095,14 @@ public class ReportBottomSheet extends BottomSheet {
 //        final long dialogId = fragment.getDialogId();
         if (context == null) return;
 
-        TLRPC.TL_messages_reportSponsoredMessage req = new TLRPC.TL_messages_reportSponsoredMessage();
+        TLMethod_messages_reportSponsoredMessage req = new TLMethod_messages_reportSponsoredMessage();
         final byte[] sponsoredId = req.random_id = ad.random_id;
         req.option = new byte[]{};
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (response != null) {
-                if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) {
+                if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.TL_channels_sponsoredMessageReportResultChooseOption result = (TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) response;
+                        TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption result = (TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) response;
                         new ReportBottomSheet(context, resourceProvider, dialogId, sponsoredId)
                             .setReportChooseOption(result)
                             .setListener(new ReportBottomSheet.Listener() {
@@ -1108,7 +1150,7 @@ public class ReportBottomSheet extends BottomSheet {
                             })
                             .show();
                     });
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultReported) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultReported) {
                     AndroidUtilities.runOnUIThread(() -> {
                         if (done != null) {
                             done.run();
@@ -1128,7 +1170,7 @@ public class ReportBottomSheet extends BottomSheet {
 //                        fragment.removeFromSponsored(message);
 //                        fragment.removeMessageWithThanos(message);
                     }, 200);
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultAdsHidden) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultAdsHidden) {
                     AndroidUtilities.runOnUIThread(() -> {
                         if (done != null) {
                             done.run();
@@ -1175,14 +1217,14 @@ public class ReportBottomSheet extends BottomSheet {
         final Context context = fragment.getContext();
         if (context == null) return;
 
-        final TLRPC.TL_messages_reportSponsoredMessage req = new TLRPC.TL_messages_reportSponsoredMessage();
+        final TLMethod_messages_reportSponsoredMessage req = new TLMethod_messages_reportSponsoredMessage();
         final byte[] sponsoredId = req.random_id = random_id;
         req.option = new byte[]{};
         ConnectionsManager.getInstance(currentAccount).sendRequest(req, (response, error) -> {
             if (response != null) {
-                if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) {
+                if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) {
                     AndroidUtilities.runOnUIThread(() -> {
-                        TLRPC.TL_channels_sponsoredMessageReportResultChooseOption result = (TLRPC.TL_channels_sponsoredMessageReportResultChooseOption) response;
+                        TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption result = (TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultChooseOption) response;
                         new ReportBottomSheet(context, resourceProvider, 0, sponsoredId)
                             .setReportChooseOption(result)
                             .setListener(new ReportBottomSheet.Listener() {
@@ -1221,7 +1263,7 @@ public class ReportBottomSheet extends BottomSheet {
                             })
                             .show();
                     });
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultReported) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultReported) {
                     AndroidUtilities.runOnUIThread(() -> {
                         BulletinFactory.of(fragment)
                             .createAdReportedBulletin(
@@ -1236,7 +1278,7 @@ public class ReportBottomSheet extends BottomSheet {
                             .show();
                         AndroidUtilities.runOnUIThread(remove);
                     }, 200);
-                } else if (response instanceof TLRPC.TL_channels_sponsoredMessageReportResultAdsHidden) {
+                } else if (response instanceof TLGen_channels_SponsoredMessageReportResult_sponsoredMessageReportResultAdsHidden) {
                     AndroidUtilities.runOnUIThread(() -> {
                         BulletinFactory.of(fragment)
                             .createAdReportedBulletin(LocaleController.getString(R.string.AdHidden))

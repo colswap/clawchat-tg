@@ -19,7 +19,7 @@ import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.UserObject;
 import org.telegram.messenger.Utilities;
-import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.ProfileSearchCell;
 import org.telegram.ui.Cells.RadioButtonCell;
@@ -39,14 +39,14 @@ public class CommunityAddOptionsSheet extends BottomSheetWithRecyclerListView {
 
     private UniversalAdapter adapter;
     private boolean isHidden;
-    private final TLRPC.User user;
-    private final TLRPC.Chat chat;
+    private final TLGen_User user;
+    private final TLGen_Chat chat;
     private final FrameLayout cell;
     private final ProfileSearchCell searchCell;
     private final boolean isChannel;
     private final boolean isBot;
 
-    public CommunityAddOptionsSheet(Context context, TLRPC.Chat community, long dialogId, Utilities.Callback<Boolean> callback) {
+    public CommunityAddOptionsSheet(Context context, TLGen_Chat community, long dialogId, Utilities.Callback<Boolean> callback) {
         super(context, null, false, true, false, false, false, ActionBarType.SLIDING, null);
         user = MessagesController.getInstance(currentAccount).getUser(dialogId);
         chat = MessagesController.getInstance(currentAccount).getChat(-dialogId);
@@ -58,7 +58,7 @@ public class CommunityAddOptionsSheet extends BottomSheetWithRecyclerListView {
         headerMoveTop = dp(12);
         actionBar.setTitle(getTitle());
 
-        setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray, resourcesProvider));
+        setBackgroundColorKey(Theme.key_windowBackgroundGray);
 
         cell = new FrameLayout(context);
         cell.setPadding(0, dp(3), 0, dp(3));

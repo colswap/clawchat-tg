@@ -21,8 +21,10 @@ import org.telegram.messenger.R;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BottomSheet;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.AnimatedTextView;
 import org.telegram.ui.Components.ColoredImageSpan;
@@ -60,15 +62,15 @@ public class HighlightMessageSheet {
         };
     }
 
-    public static int[] parseTiers(TLRPC.TL_jsonArray arr) {
+    public static int[] parseTiers(TLGen_JSONValue_jsonArray arr) {
         final int[] tiers = new int[arr.value.size() * 7];
         for (int i = 0; i < arr.value.size(); ++i) {
-            final TLRPC.JSONValue value = arr.value.get(i);
-            if (!(value instanceof TLRPC.TL_jsonObject)) continue;
-            final TLRPC.TL_jsonObject obj = (TLRPC.TL_jsonObject) value;
-            for (TLRPC.TL_jsonObjectValue kv : obj.value) {
-                if (kv.value instanceof TLRPC.TL_jsonNumber) {
-                    final int num = (int) ((TLRPC.TL_jsonNumber) kv.value).value;
+            final TLGen_JSONValue value = arr.value.get(i);
+            if (!(value instanceof TLGen_JSONValue_jsonObject)) continue;
+            final TLGen_JSONValue_jsonObject obj = (TLGen_JSONValue_jsonObject) value;
+            for (TLGen_JSONObjectValue kv : obj.value) {
+                if (kv.value instanceof TLGen_JSONValue_jsonNumber) {
+                    final int num = (int) ((TLGen_JSONValue_jsonNumber) kv.value).value;
                     int option = -1;
                     switch (kv.key) {
                         case "stars":           option = 0; break;
@@ -79,8 +81,8 @@ public class HighlightMessageSheet {
                     if (option >= 0) {
                         tiers[i * 7 + option] = num;
                     }
-                } else if (kv.value instanceof TLRPC.TL_jsonString) {
-                    final String str = ((TLRPC.TL_jsonString) kv.value).value;
+                } else if (kv.value instanceof TLGen_JSONValue_jsonString) {
+                    final String str = ((TLGen_JSONValue_jsonString) kv.value).value;
                     int option = -1;
                     switch (kv.key) {
                         case "color1":   option = 4; break;
@@ -247,7 +249,7 @@ public class HighlightMessageSheet {
         commentView.set(message);
 
         int[] steps_arr = new int[] { 1, 50, 100, 500, 1_000, 2_000, 5_000, 7_500, 10_000 };
-        final int max = MessagesController.getInstance(currentAccount).starsGroupcallMessageAmountMax;
+        final int max = MessagesController.getInstance(currentAccount).config.starsGroupcallMessageAmountMax.get();
         ArrayList<Integer> steps = new ArrayList<>();
         for (int i = 0; i < steps_arr.length; ++i) {
             if (steps_arr[i] < minStars) {
@@ -303,7 +305,7 @@ public class HighlightMessageSheet {
         public TierValueView(Context context, CharSequence subtitle, Theme.ResourcesProvider resourcesProvider) {
             super(context);
 
-            setBackground(Theme.createRoundRectDrawable(dp(12), Theme.multAlpha(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider), 0.06f)));
+            ThemeBind.fillBackground(this, Theme.createRoundRectDrawable(dp(12), Theme.multAlpha(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider), 0.06f)), ThemeBind.multAlpha(Theme.key_dialogTextBlack, 0.06f), resourcesProvider);
 
             final LinearLayout layout = new LinearLayout(context);
             layout.setOrientation(LinearLayout.VERTICAL);
@@ -312,7 +314,7 @@ public class HighlightMessageSheet {
             titleTextView = new AnimatedTextView(context, false, true, true);
             titleTextView.setAnimationProperties(.6f, 0, 450, CubicBezierInterpolator.EASE_OUT_QUINT);
             titleTextView.setTextSize(dp(17));
-            titleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+            ThemeBind.textColor(titleTextView, Theme.key_dialogTextBlack, resourcesProvider);
             titleTextView.setScaleProperty(0.7f);
             titleTextView.setGravity(Gravity.CENTER);
             titleTextView.setTypeface(AndroidUtilities.bold());
@@ -321,7 +323,7 @@ public class HighlightMessageSheet {
 
             subtitleTextView = new TextView(context);
             subtitleTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
-            subtitleTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack, resourcesProvider));
+            ThemeBind.textColor(subtitleTextView, Theme.key_dialogTextBlack, resourcesProvider);
             subtitleTextView.setGravity(Gravity.CENTER);
             layout.addView(subtitleTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 0));
             subtitleTextView.setText(subtitle);

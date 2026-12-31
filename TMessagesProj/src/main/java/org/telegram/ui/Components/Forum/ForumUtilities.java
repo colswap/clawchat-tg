@@ -36,9 +36,11 @@ import org.telegram.messenger.SavedMessagesController;
 import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.UserObject;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.INavigationLayout;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
@@ -60,13 +62,13 @@ public class ForumUtilities {
         return getMonoForumTitle(currentAccount, MessagesController.getInstance(currentAccount).getChat(-dialogId), showChannelName);
     }
 
-    public static String getMonoForumTitle(int currentAccount, TLRPC.Chat chat) {
+    public static String getMonoForumTitle(int currentAccount, TLGen_Chat chat) {
         return getMonoForumTitle(currentAccount, chat, false);
     }
 
-    public static String getMonoForumTitle(int currentAccount, TLRPC.Chat chat, boolean showChannelName) {
+    public static String getMonoForumTitle(int currentAccount, TLGen_Chat chat, boolean showChannelName) {
         if (ChatObject.isMonoForum(chat)) {
-            TLRPC.Chat mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
+            TLGen_Chat mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
             if (mfChat != null) {
                 return showChannelName ? mfChat.title : LocaleController.formatString(R.string.MonoforumTitle, mfChat.title);
             }
@@ -77,8 +79,8 @@ public class ForumUtilities {
         return chat != null ? chat.title : null;
     }
 
-    public static void setMonoForumAvatar(int currentAccount, TLRPC.Chat chat, AvatarDrawable avatarDrawable, BackupImageView imageView) {
-        TLRPC.Chat mfChat = null;
+    public static void setMonoForumAvatar(int currentAccount, TLGen_Chat chat, AvatarDrawable avatarDrawable, BackupImageView imageView) {
+        TLGen_Chat mfChat = null;
         if (ChatObject.isMonoForum(chat)) {
             mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
         }
@@ -86,8 +88,8 @@ public class ForumUtilities {
         imageView.setForUserOrChat(mfChat, avatarDrawable);
     }
 
-    public static void setMonoForumAvatar(int currentAccount, TLRPC.Chat chat, AvatarDrawable avatarDrawable, ImageReceiver imageView) {
-        TLRPC.Chat mfChat = null;
+    public static void setMonoForumAvatar(int currentAccount, TLGen_Chat chat, AvatarDrawable avatarDrawable, ImageReceiver imageView) {
+        TLGen_Chat mfChat = null;
         if (ChatObject.isMonoForum(chat)) {
             mfChat = MessagesController.getInstance(currentAccount).getChat(chat.linked_monoforum_id);
         }
@@ -107,7 +109,11 @@ public class ForumUtilities {
         }
         if (forumTopic.id == 1) {
             backupImageView.setAnimatedEmojiDrawable(null);
-            backupImageView.setImageDrawable(createGeneralTopicDrawable(backupImageView.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon));
+            final GeneralTopicDrawable generalDrawable = createGeneralTopicDrawable(backupImageView.getContext(), 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon);
+            backupImageView.setImageDrawable(generalDrawable);
+            if (generalDrawable != null) {
+                ThemeBind.drawableColorFilter(backupImageView, generalDrawable, Theme.key_actionBarDefaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            }
         } else if (forumTopic.icon_emoji_id != 0) {
             backupImageView.setImageDrawable(null);
             if (backupImageView.animatedEmojiDrawable == null || forumTopic.icon_emoji_id != backupImageView.animatedEmojiDrawable.getDocumentId()) {
@@ -125,7 +131,11 @@ public class ForumUtilities {
             return;
         }
         if (forumTopic.id == 1) {
-            imageReceiver.setImageBitmap(createGeneralTopicDrawable(context, 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon));
+            final GeneralTopicDrawable generalDrawable = createGeneralTopicDrawable(context, 0.75f, Theme.getColor(Theme.key_actionBarDefaultIcon, resourcesProvider), false, largeIcon);
+            imageReceiver.setImageBitmap(generalDrawable);
+            if (generalDrawable != null && imageReceiver.getParentView() != null) {
+                ThemeBind.drawableColorFilter(imageReceiver.getParentView(), generalDrawable, Theme.key_actionBarDefaultIcon, resourcesProvider, PorterDuff.Mode.MULTIPLY);
+            }
         } else if (forumTopic.icon_emoji_id != 0) {
             if (imageReceiver.getImageDrawable() == null || !(imageReceiver.getImageDrawable() instanceof AnimatedEmojiDrawable) || forumTopic.icon_emoji_id != ((AnimatedEmojiDrawable) imageReceiver.getDrawable()).getDocumentId()) {
                 final AnimatedEmojiDrawable drawable = new AnimatedEmojiDrawable(largeIcon ? AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC_LARGE : AnimatedEmojiDrawable.CACHE_TYPE_FORUM_TOPIC, UserConfig.selectedAccount, forumTopic.icon_emoji_id);
@@ -220,6 +230,12 @@ public class ForumUtilities {
             icon.setColorFilter(colorFilter);
         }
 
+        @Nullable
+        @Override
+        public ColorFilter getColorFilter() {
+            return icon != null ? icon.getColorFilter() : null;
+        }
+
         @Override
         public int getOpacity() {
             return PixelFormat.TRANSPARENT;
@@ -275,7 +291,7 @@ public class ForumUtilities {
         if (baseFragment == null || topic == null) {
             return null;
         }
-        TLRPC.Chat chatLocal = baseFragment.getMessagesController().getChat(chatId);
+        TLGen_Chat chatLocal = baseFragment.getMessagesController().getChat(chatId);
         if (args == null) {
             args = new Bundle();
         }
@@ -372,7 +388,7 @@ public class ForumUtilities {
         }
 
         if (topicKey.dialogId > 0) {
-            TLRPC.User userLocal = chatActivity.getMessagesController().getUser(topicKey.dialogId);
+            TLGen_User userLocal = chatActivity.getMessagesController().getUser(topicKey.dialogId);
             if (!UserObject.isBotForum(userLocal)) {
                 return;
             }
@@ -386,7 +402,7 @@ public class ForumUtilities {
             return;
         }
 
-        TLRPC.Chat chatLocal = chatActivity.getMessagesController().getChat(-topicKey.dialogId);
+        TLGen_Chat chatLocal = chatActivity.getMessagesController().getChat(-topicKey.dialogId);
         if (chatLocal == null) {
             return;
         }
@@ -408,14 +424,14 @@ public class ForumUtilities {
         if (topic == null) {
             return null;
         }
-        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTopicCreate) {
+        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicCreate) {
             return AndroidUtilities.replaceCharSequence("%s", LocaleController.getString(R.string.TopicWasCreatedAction), ForumUtilities.getTopicSpannedName(topic, null, false));
         }
-        if (messageObject.messageOwner.action instanceof TLRPC.TL_messageActionTopicEdit) {
-            TLRPC.TL_messageActionTopicEdit topicEdit = (TLRPC.TL_messageActionTopicEdit) messageObject.messageOwner.action;
+        if (messageObject.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicEdit) {
+            TLGen_MessageAction_messageActionTopicEdit topicEdit = (TLGen_MessageAction_messageActionTopicEdit) messageObject.messageOwner.action;
             long fromId = messageObject.getFromChatId();
-            TLRPC.User fromUser = null;
-            TLRPC.Chat fromChat = null;
+            TLGen_User fromUser = null;
+            TLGen_Chat fromChat = null;
             if (DialogObject.isUserDialog(fromId)) {
                 fromUser = MessagesController.getInstance(messageObject.currentAccount).getUser(fromId);
             } else {
@@ -459,7 +475,7 @@ public class ForumUtilities {
     }
 
     public static boolean isTopicCreateMessage(MessageObject message) {
-        return message != null && message.messageOwner.action instanceof TLRPC.TL_messageActionTopicCreate;
+        return message != null && message.messageOwner.action instanceof TLGen_MessageAction_messageActionTopicCreate;
     }
 
     public static void applyTopicToMessage(MessageObject messageObject) {
@@ -535,17 +551,17 @@ public class ForumUtilities {
         return Long.hashCode(id);
     }
 
-    public static ArrayList<TLRPC.TL_forumTopic> monoForumTopicToTopic(ArrayList<TLRPC.savedDialog> dialogs) {
+    public static ArrayList<TLRPC.TL_forumTopic> monoForumTopicToTopic(ArrayList<TLGen_SavedDialog> dialogs) {
         ArrayList<TLRPC.TL_forumTopic> result = new ArrayList<>(dialogs.size());
-        for (TLRPC.savedDialog dialog : dialogs) {
-            if (dialog instanceof TLRPC.TL_monoForumDialog) {
-                result.add(monoForumTopicToTopic((TLRPC.TL_monoForumDialog) dialog));
+        for (TLGen_SavedDialog dialog : dialogs) {
+            if (dialog instanceof TLGen_SavedDialog_monoForumDialog) {
+                result.add(monoForumTopicToTopic((TLGen_SavedDialog_monoForumDialog) dialog));
             }
         }
         return result;
     }
 
-    public static TLRPC.TL_forumTopic monoForumTopicToTopic(TLRPC.TL_monoForumDialog tlMonoForumDialog) {
+    public static TLRPC.TL_forumTopic monoForumTopicToTopic(TLGen_SavedDialog_monoForumDialog tlMonoForumDialog) {
         final long topicId = DialogObject.getPeerDialogId(tlMonoForumDialog.peer);
 
         TLRPC.TL_forumTopic result = new TLRPC.TL_forumTopic();
@@ -558,7 +574,7 @@ public class ForumUtilities {
         result.unread_reactions_count = tlMonoForumDialog.unread_reactions_count;
         result.unread_count = tlMonoForumDialog.unread_count;
         result.draft = tlMonoForumDialog.draft;
-        result.notify_settings = new TLRPC.TL_peerNotifySettings();
+        result.notify_settings = new TLGen_PeerNotifySettings_peerNotifySettings();
         result.from_id = tlMonoForumDialog.peer;
 
         result.nopaid_messages_exception = tlMonoForumDialog.nopaid_messages_exception;

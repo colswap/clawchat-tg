@@ -22,6 +22,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.FileLog;
 import org.telegram.messenger.BotWebViewVibrationEffect;
 import org.telegram.messenger.FileRefController;
 import org.telegram.messenger.LocaleController;
@@ -32,17 +33,32 @@ import org.telegram.tgnet.RequestDelegate;
 import org.telegram.tgnet.TLObject;
 import org.telegram.tgnet.TLRPC;
 import org.telegram.tgnet.Vector;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.AnimatedEmojiSpan;
 import org.telegram.ui.Components.CubicBezierInterpolator;
 import org.telegram.ui.Components.EmojiPacksAlert;
+import org.telegram.ui.Components.ForegroundColorSpanThemable;
 import org.telegram.ui.Components.LoadingDrawable;
 import org.telegram.ui.Components.TypefaceSpan;
 
 import java.util.ArrayList;
 
-public class StoryContainsEmojiButton extends View {
+public class StoryContainsEmojiButton extends View implements Theme.Colorable {
+
+    @Override
+    public void updateColors() {
+        try {
+            if (textPaint != null) {
+                textPaint.setColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem, resourcesProvider));
+                invalidate();
+            }
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
     private final Theme.ResourcesProvider resourcesProvider;
 
@@ -55,9 +71,9 @@ public class StoryContainsEmojiButton extends View {
     private final LoadingDrawable loadingDrawable;
     private final Path loadingPath;
 
-    private ArrayList<TLRPC.StickerSetCovered> sets;
-    private ArrayList<TLRPC.InputStickerSet> inputSets;
-    private Vector<TLRPC.StickerSetCovered> vector;
+    private ArrayList<TLGen_StickerSetCovered> sets;
+    private ArrayList<TLGen_InputStickerSet> inputSets;
+    private Vector<TLGen_StickerSetCovered> vector;
     private boolean emoji, stickers;
     private Object parentObject;
     private float loadT;
@@ -67,13 +83,13 @@ public class StoryContainsEmojiButton extends View {
 
     private int shiftDp = -12;
 
-    public StoryContainsEmojiButton(Context context, int account, TLObject object, Object parentObject, boolean requestStickers, ArrayList<TLRPC.InputStickerSet> captionEmojiSets, Theme.ResourcesProvider resourcesProvider) {
+    public StoryContainsEmojiButton(Context context, int account, TLObject object, Object parentObject, boolean requestStickers, ArrayList<TLGen_InputStickerSet> captionEmojiSets, Theme.ResourcesProvider resourcesProvider) {
         super(context);
         this.resourcesProvider = resourcesProvider;
 
         setMinimumWidth(AndroidUtilities.dp(196));
         setPadding(dp(13), dp(8), dp(13), dp(8));
-        setBackground(Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 0, 8));
+        ThemeBind.selectorBackground(this, Theme.createRadSelectorDrawable(Theme.getColor(Theme.key_listSelector, resourcesProvider), 0, 8), null, ThemeBind.of(Theme.key_listSelector), resourcesProvider);
         setClickable(true);
 
         textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -161,9 +177,9 @@ public class StoryContainsEmojiButton extends View {
     }
 
     private static Object lastRequestParentObject;
-    private static Vector<TLRPC.StickerSetCovered> lastResponse;
+    private static Vector<TLGen_StickerSetCovered> lastResponse;
 
-    public void load(int currentAccount, boolean requestStickers, TLObject obj, ArrayList<TLRPC.InputStickerSet> additionalEmojiSets, Object parentObject) {
+    public void load(int currentAccount, boolean requestStickers, TLObject obj, ArrayList<TLGen_InputStickerSet> additionalEmojiSets, Object parentObject) {
         final boolean animate[] = new boolean[] { true };
         this.parentObject = parentObject;
 //        final RequestDelegate requestDelegate = (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -182,11 +198,11 @@ public class StoryContainsEmojiButton extends View {
             emoji = false;
             stickers = false;
 
-            final TLRPC.TL_messages_getAttachedStickers req = new TLRPC.TL_messages_getAttachedStickers();
+            final TLMethod_messages_getAttachedStickers req = new TLMethod_messages_getAttachedStickers();
             if (obj instanceof TLRPC.Photo) {
                 TLRPC.Photo photo = (TLRPC.Photo) obj;
-                TLRPC.TL_inputStickeredMediaPhoto inputStickeredMediaPhoto = new TLRPC.TL_inputStickeredMediaPhoto();
-                inputStickeredMediaPhoto.id = new TLRPC.TL_inputPhoto();
+                TLGen_InputStickeredMedia_inputStickeredMediaPhoto inputStickeredMediaPhoto = new TLGen_InputStickeredMedia_inputStickeredMediaPhoto();
+                inputStickeredMediaPhoto.id = new TLGen_InputPhoto_inputPhoto();
                 inputStickeredMediaPhoto.id.id = photo.id;
                 inputStickeredMediaPhoto.id.access_hash = photo.access_hash;
                 inputStickeredMediaPhoto.id.file_reference = photo.file_reference;
@@ -196,8 +212,8 @@ public class StoryContainsEmojiButton extends View {
                 req.media = inputStickeredMediaPhoto;
             } else if (obj instanceof TLRPC.Document) {
                 TLRPC.Document document = (TLRPC.Document) obj;
-                TLRPC.TL_inputStickeredMediaDocument inputStickeredMediaDocument = new TLRPC.TL_inputStickeredMediaDocument();
-                inputStickeredMediaDocument.id = new TLRPC.TL_inputDocument();
+                TLGen_InputStickeredMedia_inputStickeredMediaDocument inputStickeredMediaDocument = new TLGen_InputStickeredMedia_inputStickeredMediaDocument();
+                inputStickeredMediaDocument.id = new TLGen_InputDocument_inputDocument();
                 inputStickeredMediaDocument.id.id = document.id;
                 inputStickeredMediaDocument.id.access_hash = document.access_hash;
                 inputStickeredMediaDocument.id.file_reference = document.file_reference;
@@ -210,11 +226,11 @@ public class StoryContainsEmojiButton extends View {
                 if (!(response instanceof Vector)) {
                     return;
                 }
-                Vector<TLRPC.StickerSetCovered> vector = this.vector = (Vector<TLRPC.StickerSetCovered>) response;
+                Vector<TLGen_StickerSetCovered> vector = this.vector = (Vector<TLGen_StickerSetCovered>) response;
                 lastRequestParentObject = parentObject;
                 lastResponse = vector;
                 for (int i = 0; i < vector.objects.size(); ++i) {
-                    TLRPC.StickerSetCovered setCovered = vector.objects.get(i);
+                    TLGen_StickerSetCovered setCovered = vector.objects.get(i);
                     sets.add(setCovered);
                     if (setCovered.set != null) {
                         inputSets.add(MediaDataController.getInputStickerSet(setCovered.set));
@@ -228,7 +244,7 @@ public class StoryContainsEmojiButton extends View {
                 final int count = (additionalEmojiSets != null ? additionalEmojiSets.size() : 0) + (sets == null ? 0 : sets.size());
                 if (inputSets != null && additionalEmojiSets != null && !additionalEmojiSets.isEmpty()) {
                     for (int i = 0; i < additionalEmojiSets.size(); ++i) {
-                        TLRPC.InputStickerSet inputStickerSet = additionalEmojiSets.get(i);
+                        TLGen_InputStickerSet inputStickerSet = additionalEmojiSets.get(i);
                         long id = inputStickerSet.id;
                         boolean found = false;
                         for (int j = 0; j < inputSets.size(); ++j) {
@@ -249,7 +265,7 @@ public class StoryContainsEmojiButton extends View {
                         set(sets.get(0));
                     } else if (additionalEmojiSets != null && additionalEmojiSets.size() >= 1) {
                         animate[0] = false;
-                        TLRPC.InputStickerSet inputSet = additionalEmojiSets.get(0);
+                        TLGen_InputStickerSet inputSet = additionalEmojiSets.get(0);
                         MediaDataController.getInstance(currentAccount).getStickerSet(inputSet, 0, false, set -> {
                            set(set);
                            animateLoad(false);
@@ -297,7 +313,7 @@ public class StoryContainsEmojiButton extends View {
             return;
         }
         SpannableString pack = new SpannableString("x " + set.set.title);
-        pack.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_chat_messageLinkIn, loadingDrawable.resourcesProvider)), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        pack.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_messageLinkIn, loadingDrawable.resourcesProvider), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         pack.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TLRPC.Document document = null;
         ArrayList<TLRPC.Document> documents = set.documents;
@@ -327,13 +343,13 @@ public class StoryContainsEmojiButton extends View {
         setText(AndroidUtilities.replaceCharSequence("%s", string, packString));
     }
 
-    private void set(TLRPC.StickerSetCovered set) {
+    private void set(TLGen_StickerSetCovered set) {
         SpannableString pack = new SpannableString("x " + set.set.title);
-        pack.setSpan(new ForegroundColorSpan(Theme.getColor(Theme.key_chat_messageLinkIn, loadingDrawable.resourcesProvider)), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        pack.setSpan(new ForegroundColorSpanThemable(Theme.key_chat_messageLinkIn, loadingDrawable.resourcesProvider), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         pack.setSpan(new TypefaceSpan(AndroidUtilities.bold()), 0, pack.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TLRPC.Document document = set.cover;
-        if (document == null && set instanceof TLRPC.TL_stickerSetFullCovered) {
-            ArrayList<TLRPC.Document> documents = ((TLRPC.TL_stickerSetFullCovered) set).documents;
+        if (document == null && set instanceof TLGen_StickerSetCovered_stickerSetFullCovered) {
+            ArrayList<TLRPC.Document> documents = ((TLGen_StickerSetCovered_stickerSetFullCovered) set).documents;
             for (int i = 0; i < documents.size(); ++i) {
                 if (documents.get(i).id == set.set.thumb_document_id) {
                     document = documents.get(i);

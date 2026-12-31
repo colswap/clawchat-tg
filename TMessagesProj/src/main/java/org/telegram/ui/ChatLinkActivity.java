@@ -11,6 +11,7 @@ package org.telegram.ui;
 import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
+import org.telegram.messenger.FileLog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
@@ -24,6 +25,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -39,12 +41,14 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.Utilities;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tlgen.*;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.ActionBarMenu;
+import org.telegram.ui.ActionBar.SimpleActionBarMenu;
 import org.telegram.ui.ActionBar.ActionBarMenuItem;
 import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.ActionBar.ThemeDescription;
 import org.telegram.ui.Cells.ManageChatTextCell;
 import org.telegram.ui.Cells.ManageChatUserCell;
@@ -58,6 +62,7 @@ import org.telegram.ui.Components.LoadingStickerDrawable;
 import org.telegram.ui.Components.RecyclerListView;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 
 public class ChatLinkActivity extends BaseFragment implements NotificationCenter.NotificationCenterDelegate {
@@ -68,13 +73,13 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     private EmptyTextProgressView emptyView;
     private SearchAdapter searchAdapter;
 
-    private TLRPC.Chat currentChat;
-    private TLRPC.ChatFull info;
-    private TLRPC.Chat waitingForFullChat;
+    private TLGen_Chat currentChat;
+    private TLGen_ChatFull info;
+    private TLGen_Chat waitingForFullChat;
     private AlertDialog waitingForFullChatProgressAlert;
     private boolean isChannel;
 
-    private ArrayList<TLRPC.Chat> chats = new ArrayList<>();
+    private ArrayList<TLGen_Chat> chats = new ArrayList<>();
     private boolean loadingChats;
     private boolean waitingForChatCreate;
     private boolean chatsLoaded;
@@ -147,7 +152,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             setSticker();
-            NotificationCenter.getInstance(currentAccount).addObserver(this, NotificationCenter.diceStickersDidLoad);
+            NotificationCenter.getInstance(currentAccount).addWeakObserver(this, NotificationCenter.diceStickersDidLoad);
         }
 
         @Override
@@ -210,7 +215,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         }
         detailRow = rowCount++;
         if (!isChannel || chats.size() > 0 && info.linked_chat_id != 0) {
-            TLRPC.Chat chat = isChannel ? chats.get(0) : currentChat;
+            TLGen_Chat chat = isChannel ? chats.get(0) : currentChat;
             if (chat != null && (!ChatObject.isPublic(chat) || isChannel) && (chat.creator || chat.admin_rights != null && chat.admin_rights.ban_users)) {
                 joinToSendRow = rowCount++;
             }
@@ -227,9 +232,9 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     @Override
     public boolean onFragmentCreate() {
         super.onFragmentCreate();
-        getNotificationCenter().addObserver(this, NotificationCenter.chatInfoDidLoad);
-        getNotificationCenter().addObserver(this, NotificationCenter.updateInterfaces);
-        getNotificationCenter().addObserver(this, NotificationCenter.dialogDeleted);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.chatInfoDidLoad);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.updateInterfaces);
+        getNotificationCenter().addWeakObserver(this, NotificationCenter.dialogDeleted);
         loadChats();
         return true;
     }
@@ -248,7 +253,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     @Override
     public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.chatInfoDidLoad) {
-            TLRPC.ChatFull chatFull = (TLRPC.ChatFull) args[0];
+            TLGen_ChatFull chatFull = (TLGen_ChatFull) args[0];
             if (chatFull.id == currentChatId) {
                 info = chatFull;
                 loadChats();
@@ -266,17 +271,17 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         } else if (id == NotificationCenter.updateInterfaces) {
             int updateMask = (Integer) args[0];
             if ((updateMask & MessagesController.UPDATE_MASK_CHAT) != 0 && currentChat != null) {
-                TLRPC.Chat newCurrentChat = getMessagesController().getChat(currentChat.id);
+                TLGen_Chat newCurrentChat = getMessagesController().getChat(currentChat.id);
                 if (newCurrentChat != null) {
                     currentChat = newCurrentChat;
                 }
                 if (chats.size() > 0) {
-                    TLRPC.Chat linkedChat = getMessagesController().getChat(chats.get(0).id);
+                    TLGen_Chat linkedChat = getMessagesController().getChat(chats.get(0).id);
                     if (linkedChat != null) {
                         chats.set(0, linkedChat);
                     }
                 }
-                final TLRPC.Chat chat = isChannel ? (chats.size() > 0 ? chats.get(0) : null) : currentChat;
+                final TLGen_Chat chat = isChannel ? (chats.size() > 0 ? chats.get(0) : null) : currentChat;
                 if (chat != null && joinToSendSettings != null) {
                     if (!joinRequestProgress) {
                         joinToSendSettings.setJoinRequest(chat.join_request);
@@ -299,14 +304,19 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     }
 
     @Override
+    protected boolean useSimpleActionBar() {
+        return true;
+    }
+
+    @Override
     public View createView(Context context) {
+        setHasOwnBackground(true);
         searching = false;
         searchWas = false;
 
-        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
-        actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle(getString(R.string.Discussion));
-        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+        simpleActionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        simpleActionBar.setTitle(getString(R.string.Discussion));
+        simpleActionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
@@ -315,7 +325,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             }
         });
 
-        ActionBarMenu menu = actionBar.createMenu();
+        SimpleActionBarMenu menu = simpleActionBar.createMenu();
         searchItem = menu.addItem(search_button, R.drawable.outline_header_search).setIsSearchField(true).setActionBarMenuItemSearchListener(new ActionBarMenuItem.ActionBarMenuItemSearchListener() {
             @Override
             public void onSearchExpand() {
@@ -333,8 +343,6 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                 listView.setFastScrollVisible(true);
                 listView.setVerticalScrollBarEnabled(false);
                 emptyView.setShowAtCenter(false);
-                fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-                fragmentView.setTag(Theme.key_windowBackgroundGray);
                 emptyView.showProgress();
             }
 
@@ -348,8 +356,6 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     searchWas = true;
                     if (listView != null && listView.getAdapter() != searchAdapter) {
                         listView.setAdapter(searchAdapter);
-                        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-                        fragmentView.setTag(Theme.key_windowBackgroundWhite);
                         searchAdapter.notifyDataSetChanged();
                         listView.setFastScrollVisible(false);
                         listView.setVerticalScrollBarEnabled(true);
@@ -363,29 +369,27 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         searchAdapter = new SearchAdapter(context);
 
         fragmentView = new FrameLayout(context);
-        fragmentView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
-        fragmentView.setTag(Theme.key_windowBackgroundGray);
         FrameLayout frameLayout = (FrameLayout) fragmentView;
 
         emptyView = new EmptyTextProgressView(context);
         emptyView.showProgress();
         emptyView.setText(getString(R.string.NoResult));
-        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listView = new RecyclerListView(context);
         listView.setSections();
+        listView.setSectionsDrawBackground(true);
         listView.setEmptyView(emptyView);
         listView.setLayoutManager(new LinearLayoutManager(context, LinearLayoutManager.VERTICAL, false));
         listView.setAdapter(listViewAdapter = new ListAdapter(context));
         listView.setVerticalScrollbarPosition(LocaleController.isRTL ? RecyclerListView.SCROLLBAR_POSITION_LEFT : RecyclerListView.SCROLLBAR_POSITION_RIGHT);
         frameLayout.addView(listView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
-        actionBar.setAdaptiveBackground(listView);
+        frameLayout.addView(emptyView, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         listView.setOnItemClickListener((view, position) -> {
             if (getParentActivity() == null) {
                 return;
             }
-            final TLRPC.Chat chat;
+            final TLGen_Chat chat;
             if (listView.getAdapter() == searchAdapter) {
                 chat = searchAdapter.getItem(position);
             } else if (position >= chatStartRow && position < chatEndRow) {
@@ -435,7 +439,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     if (chats.isEmpty()) {
                         return;
                     }
-                    TLRPC.Chat c = chats.get(0);
+                    TLGen_Chat c = chats.get(0);
 
                     AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
                     String title;
@@ -452,12 +456,12 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     builder.setPositiveButton(getString(R.string.DiscussionUnlink), (dialogInterface, i) -> {
                         if (!isChannel || info.linked_chat_id != 0) {
                             final AlertDialog[] progressDialog = new AlertDialog[]{new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER)};
-                            TLRPC.TL_channels_setDiscussionGroup req = new TLRPC.TL_channels_setDiscussionGroup();
+                            TLMethod_channels_setDiscussionGroup req = new TLMethod_channels_setDiscussionGroup();
                             if (isChannel) {
                                 req.broadcast = MessagesController.getInputChannel(currentChat);
-                                req.group = new TLRPC.TL_inputChannelEmpty();
+                                req.group = new TLGen_InputChannel_inputChannelEmpty();
                             } else {
-                                req.broadcast = new TLRPC.TL_inputChannelEmpty();
+                                req.broadcast = new TLGen_InputChannel_inputChannelEmpty();
                                 req.group = MessagesController.getInputChannel(currentChat);
                             }
                             int requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -488,7 +492,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     showDialog(dialog);
                     TextView button = (TextView) dialog.getButton(DialogInterface.BUTTON_POSITIVE);
                     if (button != null) {
-                        button.setTextColor(Theme.getColor(Theme.key_text_RedBold));
+                        ThemeBind.textColor(button, Theme.key_text_RedBold);
                     }
                 }
             }
@@ -498,8 +502,8 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         return fragmentView;
     }
 
-    private void showLinkAlert(TLRPC.Chat chat, boolean query) {
-        TLRPC.ChatFull chatFull = getMessagesController().getChatFull(chat.id);
+    private void showLinkAlert(TLGen_Chat chat, boolean query) {
+        TLGen_ChatFull chatFull = getMessagesController().getChatFull(chat.id);
         if (chatFull == null) {
             if (query) {
                 getMessagesController().loadFullChat(chat.id, 0, true);
@@ -518,7 +522,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         AlertDialog.Builder builder = new AlertDialog.Builder(getParentActivity());
 
         TextView messageTextView = new TextView(getParentActivity());
-        messageTextView.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        ThemeBind.textColor(messageTextView, Theme.key_dialogTextBlack);
         messageTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         messageTextView.setGravity((LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP);
         String message;
@@ -547,7 +551,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         frameLayout2.addView(imageView, LayoutHelper.createFrame(40, 40, (LocaleController.isRTL ? Gravity.RIGHT : Gravity.LEFT) | Gravity.TOP, 22, 5, 22, 0));
 
         TextView textView = new TextView(getParentActivity());
-        textView.setTextColor(Theme.getColor(Theme.key_actionBarDefaultSubmenuItem));
+        ThemeBind.textColor(textView, Theme.key_actionBarDefaultSubmenuItem);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         textView.setTypeface(AndroidUtilities.bold());
         textView.setLines(1);
@@ -571,7 +575,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         showDialog(builder.create());
     }
 
-    private void linkChat(TLRPC.Chat chat, BaseFragment createFragment) {
+    private void linkChat(TLGen_Chat chat, BaseFragment createFragment) {
         if (chat == null) {
             return;
         }
@@ -585,7 +589,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             return;
         }
         final AlertDialog[] progressDialog = new AlertDialog[]{createFragment != null ? null : new AlertDialog(getParentActivity(), AlertDialog.ALERT_TYPE_SPINNER)};
-        TLRPC.TL_channels_setDiscussionGroup req = new TLRPC.TL_channels_setDiscussionGroup();
+        TLMethod_channels_setDiscussionGroup req = new TLMethod_channels_setDiscussionGroup();
         req.broadcast = MessagesController.getInputChannel(currentChat);
         req.group = MessagesController.getInputChannel(chat);
         int requestId = getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
@@ -616,14 +620,14 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
         }, 500);
     }
 
-    public void setInfo(TLRPC.ChatFull chatFull) {
+    public void setInfo(TLGen_ChatFull chatFull) {
         info = chatFull;
     }
 
     private void loadChats() {
         if (info.linked_chat_id != 0) {
             chats.clear();
-            TLRPC.Chat chat = getMessagesController().getChat(info.linked_chat_id);
+            TLGen_Chat chat = getMessagesController().getChat(info.linked_chat_id);
             if (chat != null) {
                 chats.add(chat);
             }
@@ -635,15 +639,15 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             return;
         }
         loadingChats = true;
-        TLRPC.TL_channels_getGroupsForDiscussion req = new TLRPC.TL_channels_getGroupsForDiscussion();
+        TLMethod_channels_getGroupsForDiscussion req = new TLMethod_channels_getGroupsForDiscussion();
         getConnectionsManager().sendRequest(req, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
-            if (response instanceof TLRPC.messages_Chats) {
-                TLRPC.messages_Chats res = (TLRPC.messages_Chats) response;
+            if (response instanceof TLGen_messages_Chats) {
+                TLGen_messages_Chats res = (TLGen_messages_Chats) response;
                 getMessagesController().putChats(res.chats, false);
                 chats = res.chats;
-                Iterator<TLRPC.Chat> i = chats.iterator();
+                Iterator<TLGen_Chat> i = chats.iterator();
                 while (i.hasNext()) {
-                    TLRPC.Chat chat = i.next();
+                    TLGen_Chat chat = i.next();
                     if (ChatObject.isForum(chat) || ChatObject.isMonoForum(chat))
                         i.remove();
                 }
@@ -652,6 +656,17 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             chatsLoaded = true;
             updateRows();
         }));
+    }
+
+    @Override
+    public boolean isSupportEdgeToEdge() {
+        return true;
+    }
+
+    @Nullable
+    @Override
+    protected RecyclerListView getListViewForSimpleGlass() {
+        return listView;
     }
 
     @Override
@@ -675,12 +690,12 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             addView(emptyView, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, 10, 0, 0));
 
             messageTextView = new TextView(context);
-            messageTextView.setTextColor(Theme.getColor(Theme.key_chats_message));
+            ThemeBind.textColor(messageTextView, Theme.key_chats_message);
             messageTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             messageTextView.setGravity(Gravity.CENTER);
             if (isChannel) {
                 if (info != null && info.linked_chat_id != 0) {
-                    TLRPC.Chat chat = getMessagesController().getChat(info.linked_chat_id);
+                    TLGen_Chat chat = getMessagesController().getChat(info.linked_chat_id);
                     if (chat != null) {
                         messageTextView.setText(AndroidUtilities.replaceTags(LocaleController.formatString("DiscussionChannelGroupSetHelp2", R.string.DiscussionChannelGroupSetHelp2, chat.title)));
                     }
@@ -688,7 +703,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     messageTextView.setText(getString(R.string.DiscussionChannelHelp3));
                 }
             } else {
-                TLRPC.Chat chat = getMessagesController().getChat(info.linked_chat_id);
+                TLGen_Chat chat = getMessagesController().getChat(info.linked_chat_id);
                 if (chat != null) {
                     messageTextView.setText(AndroidUtilities.replaceTags(LocaleController.formatString("DiscussionGroupHelp", R.string.DiscussionGroupHelp, chat.title)));
                 }
@@ -707,7 +722,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     private class SearchAdapter extends RecyclerListView.SelectionAdapter {
 
         private Context mContext;
-        private ArrayList<TLRPC.Chat> searchResult = new ArrayList<>();
+        private ArrayList<TLGen_Chat> searchResult = new ArrayList<>();
         private ArrayList<CharSequence> searchResultNames = new ArrayList<>();
         private Runnable searchRunnable;
 
@@ -733,7 +748,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             AndroidUtilities.runOnUIThread(() -> {
                 searchRunnable = null;
 
-                ArrayList<TLRPC.Chat> chatsCopy = new ArrayList<>(chats);
+                ArrayList<TLGen_Chat> chatsCopy = new ArrayList<>(chats);
 
                 Utilities.searchQueue.postRunnable(() -> {
                     String search1 = query.trim().toLowerCase();
@@ -750,11 +765,11 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     if (search2 != null) {
                         search[1] = search2;
                     }
-                    ArrayList<TLRPC.Chat> resultArray = new ArrayList<>();
+                    ArrayList<TLGen_Chat> resultArray = new ArrayList<>();
                     ArrayList<CharSequence> resultArrayNames = new ArrayList<>();
 
                     for (int a = 0; a < chatsCopy.size(); a++) {
-                        TLRPC.Chat chat = chatsCopy.get(a);
+                        TLGen_Chat chat = chatsCopy.get(a);
 
                         String name = chat.title.toLowerCase();
                         String tName = LocaleController.getInstance().getTranslitString(name);
@@ -772,7 +787,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                                 username = chat.username;
                             } else if (chat.usernames != null && !chat.usernames.isEmpty()) {
                                 for (int i = 0; i < chat.usernames.size(); ++i) {
-                                    TLRPC.TL_username u = chat.usernames.get(i);
+                                    TLGen_Username u = chat.usernames.get(i);
                                     if (u.active && u.username.startsWith(q)) {
                                         found = 2;
                                         username = u.username;
@@ -797,7 +812,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             });
         }
 
-        private void updateSearchResults(final ArrayList<TLRPC.Chat> chats, final ArrayList<CharSequence> names) {
+        private void updateSearchResults(final ArrayList<TLGen_Chat> chats, final ArrayList<CharSequence> names) {
             AndroidUtilities.runOnUIThread(() -> {
                 if (!searching) {
                     return;
@@ -826,20 +841,20 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
             super.notifyDataSetChanged();
         }
 
-        public TLRPC.Chat getItem(int i) {
+        public TLGen_Chat getItem(int i) {
             return searchResult.get(i);
         }
 
         @Override
         public RecyclerView.ViewHolder onCreateViewHolder(ViewGroup parent, int viewType) {
             View view = new ManageChatUserCell(mContext, 6, 2, false);
-            view.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+            ThemeBind.backgroundColor(view, Theme.key_windowBackgroundWhite);
             return new RecyclerListView.Holder(view);
         }
 
         @Override
         public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
-            TLRPC.Chat chat = searchResult.get(position);
+            TLGen_Chat chat = searchResult.get(position);
             String un = ChatObject.getPublicUsername(chat);
             CharSequence username = null;
             CharSequence name = searchResultNames.get(position);
@@ -904,7 +919,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                     view = new ManageChatTextCell(mContext);
                     break;
                 case 4:
-                    final TLRPC.Chat chat = isChannel ? chats.get(0) : currentChat;
+                    final TLGen_Chat chat = isChannel ? chats.get(0) : currentChat;
                     view = joinToSendSettings = new JoinToSendSettingsView(mContext, chat) {
                         private void migrateIfNeeded(Runnable onError, Runnable onSuccess) {
                             if (!ChatObject.isChannel(currentChat)) {
@@ -995,7 +1010,7 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
                 case 0:
                     ManageChatUserCell userCell = (ManageChatUserCell) holder.itemView;
                     userCell.setTag(position);
-                    TLRPC.Chat chat = chats.get(position - chatStartRow);
+                    TLGen_Chat chat = chats.get(position - chatStartRow);
                     String username;
                     userCell.setData(chat, null, TextUtils.isEmpty(username = ChatObject.getPublicUsername(chat)) ? null : "@" + username, position != chatEndRow - 1 || info.linked_chat_id != 0);
                     break;
@@ -1055,54 +1070,94 @@ public class ChatLinkActivity extends BaseFragment implements NotificationCenter
     public ArrayList<ThemeDescription> getThemeDescriptions() {
         ArrayList<ThemeDescription> themeDescriptions = new ArrayList<>();
 
-        ThemeDescription.ThemeDescriptionDelegate cellDelegate = () -> {
-            if (listView != null) {
-                int count = listView.getChildCount();
+        ThemeDescription.ThemeDescriptionDelegate cellDelegate = this::cellDelegateThemeColors;
+
+
+//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
+
+
+
+
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteGrayText));
+        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusOnlineColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteBlueText));
+
+
+
+        return themeDescriptions;
+    }
+
+    @Override
+    public void onThemeColorsChanged() {
+        try {
+            super.onThemeColorsChanged();
+            updateUserCellStatusColors();
+            cellDelegateThemeColors();
+
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
+
+    private void cellDelegateThemeColors() {
+    }
+
+    private boolean statusColorsApplied;
+    private int lastStatusColor, lastStatusOnlineColor;
+
+    private void updateUserCellStatusColors() {
+        try {
+            if (listView == null) {
+                return;
+            }
+            final int statusColor = Theme.getColor(Theme.key_windowBackgroundWhiteGrayText);
+            final int statusOnlineColor = Theme.getColor(Theme.key_windowBackgroundWhiteBlueText);
+            if (statusColorsApplied && statusColor == lastStatusColor && statusOnlineColor == lastStatusOnlineColor) {
+                return;
+            }
+            statusColorsApplied = true;
+            lastStatusColor = statusColor;
+            lastStatusOnlineColor = statusOnlineColor;
+            for (int list = 0; list < 4; list++) {
+                final int count = list == 0 ? listView.getChildCount() : list == 1 ? listView.getHiddenChildCount() : list == 2 ? listView.getCachedChildCount() : listView.getAttachedScrapChildCount();
                 for (int a = 0; a < count; a++) {
-                    View child = listView.getChildAt(a);
+                    final View child = list == 0 ? listView.getChildAt(a) : list == 1 ? listView.getHiddenChildAt(a) : list == 2 ? listView.getCachedChildAt(a) : listView.getAttachedScrapChildAt(a);
                     if (child instanceof ManageChatUserCell) {
-                        ((ManageChatUserCell) child).update(0);
+                        ((ManageChatUserCell) child).setStatusColors(statusColor, statusOnlineColor);
+                        if (list != 0) {
+                            ((ManageChatUserCell) child).update(0);
+                        }
                     }
                 }
             }
-        };
+        } catch (Exception e) {
+            FileLog.e(e);
+        }
+    }
 
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CELLBACKGROUNDCOLOR, new Class[]{ManageChatUserCell.class, ManageChatTextCell.class}, null, null, null, Theme.key_windowBackgroundWhite));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundGray));
-        themeDescriptions.add(new ThemeDescription(fragmentView, ThemeDescription.FLAG_BACKGROUND | ThemeDescription.FLAG_CHECKTAG, null, null, null, null, Theme.key_windowBackgroundWhite));
-
-//        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_BACKGROUND, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_LISTGLOWCOLOR, null, null, null, null, Theme.key_actionBarDefault));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_ITEMSCOLOR, null, null, null, null, Theme.key_actionBarDefaultIcon));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_TITLECOLOR, null, null, null, null, Theme.key_actionBarDefaultTitle));
-        themeDescriptions.add(new ThemeDescription(actionBar, ThemeDescription.FLAG_AB_SELECTORCOLOR, null, null, null, null, Theme.key_actionBarDefaultSelector));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_SELECTOR, null, null, null, null, Theme.key_listSelector));
-
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{View.class}, Theme.dividerPaint, null, null, Theme.key_divider));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_BACKGROUNDFILTER, new Class[]{TextInfoPrivacyCell.class}, null, null, null, Theme.key_windowBackgroundGrayShadow));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{TextInfoPrivacyCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayText4));
-
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"nameTextView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteGrayText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, new String[]{"statusOnlineColor"}, null, null, cellDelegate, Theme.key_windowBackgroundWhiteBlueText));
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{ManageChatUserCell.class}, null, Theme.avatarDrawables, null, Theme.key_avatar_text));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundRed));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundOrange));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundViolet));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundGreen));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundCyan));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundBlue));
-        themeDescriptions.add(new ThemeDescription(null, 0, null, null, null, cellDelegate, Theme.key_avatar_backgroundPink));
-
-        themeDescriptions.add(new ThemeDescription(listView, 0, new Class[]{HintInnerCell.class}, new String[]{"messageTextView"}, null, null, null, Theme.key_chats_message));
-
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlackText));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteGrayIcon));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"imageView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueButton));
-        themeDescriptions.add(new ThemeDescription(listView, ThemeDescription.FLAG_CHECKTAG, new Class[]{ManageChatTextCell.class}, new String[]{"textView"}, null, null, null, Theme.key_windowBackgroundWhiteBlueIcon));
-
-        return themeDescriptions;
+    /** theme editor: colors this page shows (former ThemeDescription keys) */
+    @Override
+    public void addThemeColorKeys(HashSet<Integer> keys) {
+        super.addThemeColorKeys(keys);
+        keys.add(Theme.key_windowBackgroundWhiteBlueIcon);
+        keys.add(Theme.key_windowBackgroundWhiteBlueButton);
+        keys.add(Theme.key_windowBackgroundWhiteGrayIcon);
+        keys.add(Theme.key_windowBackgroundWhiteBlackText);
+        keys.add(Theme.key_chats_message);
+        keys.add(Theme.key_avatar_backgroundPink);
+        keys.add(Theme.key_avatar_backgroundBlue);
+        keys.add(Theme.key_avatar_backgroundCyan);
+        keys.add(Theme.key_avatar_backgroundGreen);
+        keys.add(Theme.key_avatar_backgroundViolet);
+        keys.add(Theme.key_avatar_backgroundOrange);
+        keys.add(Theme.key_avatar_backgroundRed);
+        keys.add(Theme.key_avatar_text);
+        keys.add(Theme.key_windowBackgroundWhiteGrayText4);
+        keys.add(Theme.key_windowBackgroundGrayShadow);
+        keys.add(Theme.key_divider);
+        keys.add(Theme.key_listSelector);
+        keys.add(Theme.key_actionBarDefaultSelector);
+        keys.add(Theme.key_actionBarDefaultTitle);
+        keys.add(Theme.key_actionBarDefaultIcon);
+        keys.add(Theme.key_actionBarDefault);
     }
 }

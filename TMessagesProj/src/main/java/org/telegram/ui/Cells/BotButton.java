@@ -17,13 +17,14 @@ import androidx.annotation.Nullable;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.BotInlineKeyboard;
 import org.telegram.messenger.MessageObject;
-import org.telegram.messenger.MessagesController;
-import org.telegram.messenger.SendMessagesHelper;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.Utilities;
+import org.telegram.messenger.utils.tlutils.TLKeyboardHelper;
 import org.telegram.tgnet.TLRPC;
+import org.telegram.tgnet.tl.TL_keyboard;
+import org.telegram.ui.ActionBar.ServiceType;
+import org.telegram.ui.ActionBar.ServiceFill;
 import org.telegram.ui.ActionBar.Theme;
-import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.AnimatedEmojiDrawable;
 import org.telegram.ui.Components.LoadingDrawable;
 import org.telegram.ui.Components.Text;
@@ -31,7 +32,7 @@ import org.telegram.ui.LinkManager;
 
 import java.util.Arrays;
 
-class BotButton {
+public class BotButton {
     public final Runnable invalidateRunnable;
 
     public boolean isSeparator;
@@ -42,7 +43,7 @@ class BotButton {
     public int positionFlags;
     public Text title;
     @Nullable
-    public TLRPC.KeyboardButton button;
+    public TL_keyboard.KeyboardInlineButton button;
     @Nullable
     public BotInlineKeyboard.ButtonCustom buttonCustom;
     public BotInlineKeyboard.Button buttonImpl;
@@ -76,7 +77,9 @@ class BotButton {
         RectF rect,
         boolean drawProgress,
         boolean drawBuyCard,
-        Theme.ResourcesProvider resourcesProvider
+        boolean compact,
+        Theme.ResourcesProvider resourcesProvider,
+        ServiceFill serviceFill
     ) {
         boolean invalidate = false;
         final float s = getPressScale();
@@ -86,7 +89,10 @@ class BotButton {
             canvas.scale(s, s, rect.centerX(), rect.centerY());
         }
         Arrays.fill(radii, dp(Math.min(6.75f, SharedConfig.bubbleRadius)));
-        if (hasPositionFlag(MessageObject.POSITION_FLAG_LEFT | MessageObject.POSITION_FLAG_BOTTOM)) {
+        if (compact) {
+            // Plain: no bubble above to hug, so every corner takes the full radius
+            Arrays.fill(radii, dp(SharedConfig.bubbleRadius));
+        } else if (hasPositionFlag(MessageObject.POSITION_FLAG_LEFT | MessageObject.POSITION_FLAG_BOTTOM)) {
             radii[6] = radii[7] = dp(SharedConfig.bubbleRadius);
         }
         if (hasPositionFlag(MessageObject.POSITION_FLAG_RIGHT | MessageObject.POSITION_FLAG_BOTTOM)) {
@@ -95,7 +101,7 @@ class BotButton {
 
         path.rewind();
         path.addRoundRect(rect, radii, Path.Direction.CW);
-        canvas.drawPath(path, Theme.getThemePaint(Theme.key_paint_chatActionBackground, resourcesProvider));
+        canvas.drawPath(path, serviceFill.getPaint(ServiceType.ACTION, 1f));
 
         final BotInlineKeyboard.BackgroundColor bgColor =
             buttonImpl != null ? buttonImpl.getColor() :
@@ -115,12 +121,8 @@ class BotButton {
             }
             canvas.drawPath(path, paint);
         }
-        final boolean hasGradientService = resourcesProvider != null ? resourcesProvider.hasGradientService() : Theme.hasGradientService();
-        if (hasGradientService && (bgColor == BotInlineKeyboard.BackgroundColor.NONE || resourcesProvider != null && resourcesProvider.isDark())) {
-            canvas.drawPath(path, Theme.chat_actionBackgroundGradientDarkenPaint);
-        }
 
-//        boolean drawProgress = (button instanceof TLRPC.TL_keyboardButtonCallback || button instanceof TLRPC.TL_keyboardButtonGame || button instanceof TLRPC.TL_keyboardButtonBuy || button instanceof TLRPC.TL_keyboardButtonUrlAuth) && SendMessagesHelper.getInstance(currentAccount).isSendingCallback(currentMessageObject, button)
+//        boolean drawProgress = (button instanceof TLRPC.TL_keyboardButtonCallback_layer228 || button instanceof TLRPC.TL_keyboardButtonGame || button instanceof TLRPC.TL_keyboardButtonBuy_layer228 || button instanceof TLRPC.TL_keyboardButtonUrlAuth_layer228) && SendMessagesHelper.getInstance(currentAccount).isSendingCallback(currentMessageObject, button)
 //                || button instanceof TLRPC.TL_keyboardButtonRequestGeoLocation && SendMessagesHelper.getInstance(currentAccount).isSendingCurrentLocation(currentMessageObject, button)
 //                || button instanceof TLRPC.TL_keyboardButtonUrl && delegate != null && delegate.isProgressLoading(this, ChatActivity.PROGRESS_BOT_BUTTON) && delegate.getProgressLoadingBotButtonUrl(this) == button.url;
 //
@@ -153,12 +155,27 @@ class BotButton {
             loadingRect.inset(AndroidUtilities.dpf2(.625f), AndroidUtilities.dpf2(.625f));
             loadingDrawable.setRadii(radii);
             loadingDrawable.setBounds(loadingRect);
-            loadingDrawable.setColors(
-                Theme.multAlpha(Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider), 1f),
-                Theme.multAlpha(Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider), 2.5f),
-                Theme.multAlpha(Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider), 3f),
-                Theme.multAlpha(Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider), 10f)
-            );
+            // compact buttons have dark text on a light background: tint the loading like the text
+            final int loadingColor = compact ?
+                Theme.multAlpha(Theme.getColor(Theme.key_chat_compact_botButtonText, resourcesProvider), .125f) :
+                Theme.getColor(Theme.key_chat_serviceBackgroundSelector, resourcesProvider);
+            if (compact) {
+                // Plain: a soft outline in the button text's tone, not a near-black contour
+                final int text = Theme.getColor(Theme.key_chat_compact_botButtonText, resourcesProvider);
+                loadingDrawable.setColors(
+                    Theme.multAlpha(text, .03f),
+                    Theme.multAlpha(text, .07f),
+                    Theme.multAlpha(text, .12f),
+                    Theme.multAlpha(text, .28f)
+                );
+            } else {
+                loadingDrawable.setColors(
+                    Theme.multAlpha(loadingColor, 1f),
+                    Theme.multAlpha(loadingColor, 2.5f),
+                    Theme.multAlpha(loadingColor, 3f),
+                    Theme.multAlpha(loadingColor, 10f)
+                );
+            }
             loadingDrawable.setAlpha(0xFF);
             loadingDrawable.draw(canvas);
             invalidate = true;
@@ -201,39 +218,42 @@ class BotButton {
         title.draw(canvas, titleX, rect.centerY(), isLocked ? 0.5f: 1f);
         canvas.restore();
 
+        final TL_keyboard.TL_inlineButtonTypeUrl buttonTypeUrl = TLKeyboardHelper.getType(button, TL_keyboard.TL_inlineButtonTypeUrl.class);
+        // Plain's full corner radius: the corner glyph steps in so its outer corner stays inside the arc, ~1.5 dp clear
+        final int cornerInset = compact ? Math.max(dp(3), Math.round(dp(SharedConfig.bubbleRadius) * (1f - (float) Math.sqrt(.5)) + AndroidUtilities.dpf2(1.5f))) : dp(3);
         if (buttonCustom != null) {
             if (isLocked) {
                 final Drawable drawable = Theme.getThemeDrawable(Theme.key_drawable_botLock, resourcesProvider);
-                final int x = (int) rect.right - dp(3) - drawable.getIntrinsicWidth();
-                BaseCell.setDrawableBounds(drawable, x, rect.top + dp(3));
+                final int x = (int) rect.right - cornerInset - drawable.getIntrinsicWidth();
+                BaseCell.setDrawableBounds(drawable, x, rect.top + cornerInset);
                 drawable.draw(canvas);
             }
 
-        } else if (button instanceof TLRPC.TL_keyboardButtonWebView) {
+        } else if (TLKeyboardHelper.isButtonWebView(button)) {
             final Drawable drawable = Theme.getThemeDrawable(Theme.key_drawable_botWebView, resourcesProvider);
-            final int x = (int) rect.right - dp(3) - drawable.getIntrinsicWidth();
-            BaseCell.setDrawableBounds(drawable, x, rect.top + dp(3));
+            final int x = (int) rect.right - cornerInset - drawable.getIntrinsicWidth();
+            BaseCell.setDrawableBounds(drawable, x, rect.top + cornerInset);
             drawable.draw(canvas);
-        } else if (button instanceof TLRPC.TL_keyboardButtonUrl) {
+        } else if (buttonTypeUrl != null) {
             final Drawable drawable;
-            if (LinkManager.isWebAppLink(button.url)) {
+            if (LinkManager.isWebAppLink(buttonTypeUrl.url)) {
                 drawable = Theme.getThemeDrawable(Theme.key_drawable_botWebView, resourcesProvider);
             } else if (isInviteButton) {
                 drawable = Theme.getThemeDrawable(Theme.key_drawable_botInvite, resourcesProvider);
             } else {
                 drawable = Theme.getThemeDrawable(Theme.key_drawable_botLink, resourcesProvider);
             }
-            int x = (int) rect.right - dp(3) - drawable.getIntrinsicWidth();
-            BaseCell.setDrawableBounds(drawable, x, rect.top + dp(3));
+            int x = (int) rect.right - cornerInset - drawable.getIntrinsicWidth();
+            BaseCell.setDrawableBounds(drawable, x, rect.top + cornerInset);
             drawable.draw(canvas);
-        } else if (button instanceof TLRPC.TL_keyboardButtonSwitchInline || button instanceof TLRPC.TL_keyboardButtonRequestPeer) {
+        } else if (TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeSwitchInline.class) || TLKeyboardHelper.isType(button, TL_keyboard.TL_buttonTypeRequestPeer.class)) {
             final Drawable drawable = Theme.getThemeDrawable(Theme.key_drawable_botInline, resourcesProvider);
-            final int x = (int) rect.right - dp(3) - drawable.getIntrinsicWidth();
-            BaseCell.setDrawableBounds(drawable, x, rect.top + dp(3));
+            final int x = (int) rect.right - cornerInset - drawable.getIntrinsicWidth();
+            BaseCell.setDrawableBounds(drawable, x, rect.top + cornerInset);
             drawable.draw(canvas);
-        } else if (button instanceof TLRPC.TL_keyboardButtonBuy && drawBuyCard) {
-            final int x = (int) rect.right - dp(5) - Theme.chat_botCardDrawable.getIntrinsicWidth();
-            BaseCell.setDrawableBounds(Theme.chat_botCardDrawable, x, rect.top + dp(4));
+        } else if (TLKeyboardHelper.isType(button, TL_keyboard.TL_inlineButtonTypeBuy.class) && drawBuyCard) {
+            final int x = (int) rect.right - dp(2) - cornerInset - Theme.chat_botCardDrawable.getIntrinsicWidth();
+            BaseCell.setDrawableBounds(Theme.chat_botCardDrawable, x, rect.top + dp(1) + cornerInset);
             Theme.chat_botCardDrawable.draw(canvas);
         }
 
